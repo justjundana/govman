@@ -1007,7 +1007,7 @@ func (s *PowerShell) SetupCommands(binPath string) []string {
 		"                $Global:GovmanProjectActive = $true",
 		"            }",
 		"        } elseif ($requiredVersion) {",
-		"            Write-Warning \"Invalid version format in $projectFile: $requiredVersion\"",
+		"            Write-Warning \"Invalid version format in ${projectFile}: $requiredVersion\"",
 		"        }",
 		"    } elseif ($Global:GovmanProjectActive) {",
 		"        govman --config $configFile use default *>$null",

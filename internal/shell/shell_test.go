@@ -2428,3 +2428,39 @@ func TestShellConfigMarkerSafetyAndAtomicProperties(t *testing.T) {
 		}
 	})
 }
+
+func TestGeneratedPowerShellProfile(t *testing.T) {
+	profileContent := strings.Join((&PowerShell{}).SetupCommands(t.TempDir()), "\r\n") + "\r\n"
+
+	t.Run("escapes project file variable", func(t *testing.T) {
+		if strings.Contains(profileContent, "$projectFile:") {
+			t.Fatal("generated profile contains `$projectFile:`; PowerShell parses this as a drive-qualified variable and refuses to load the profile")
+		}
+		if !strings.Contains(profileContent, "${projectFile}:") {
+			t.Fatal("generated profile is missing the escaped `${projectFile}:` interpolation")
+		}
+	})
+
+	t.Run("parses with PowerShell", func(t *testing.T) {
+		shellPath, err := exec.LookPath("pwsh")
+		if err != nil {
+			shellPath, err = exec.LookPath("powershell")
+			if err != nil {
+				t.Skip("pwsh and powershell are not available")
+			}
+		}
+
+		profilePath := filepath.Join(t.TempDir(), "Microsoft.PowerShell_profile.ps1")
+		if err := os.WriteFile(profilePath, []byte(profileContent), 0600); err != nil {
+			t.Fatal(err)
+		}
+
+		script := `$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile($env:GOVMAN_TEST_PROFILE, [ref]$tokens, [ref]$errors) | Out-Null; if ($errors -and $errors.Count -gt 0) { $errors | ForEach-Object { Write-Error ("line {0}: {1}" -f $_.Extent.StartLineNumber, $_.Message) }; exit 1 }`
+		cmd := exec.Command(shellPath, "-NoLogo", "-NoProfile", "-Command", script)
+		cmd.Env = append(os.Environ(), "GOVMAN_TEST_PROFILE="+profilePath)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("generated PowerShell profile does not parse: %v\n%s", err, output)
+		}
+	})
+}
