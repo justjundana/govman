@@ -590,6 +590,25 @@ func TestManager_CurrentGlobal(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "install directory contains version-like path segment",
+			setup: func(c *_config.Config) {
+				// A parent directory may legitimately look like a Go version
+				// (for example "go1.2-cache"). Only the final version/bin/go
+				// component should be used for version extraction.
+				c.InstallDir = filepath.Join(filepath.Dir(c.InstallDir), "go1.2-cache", "versions")
+				version := "1.20.0"
+				versionDir := c.GetVersionDir(version)
+				binDir := filepath.Join(versionDir, "bin")
+				os.MkdirAll(binDir, 0755)
+
+				goPath := filepath.Join(binDir, goExeName())
+				os.WriteFile(goPath, []byte("#!/bin/sh\necho 'go version go"+version+" test/test'\n"), 0755)
+				os.Symlink(goPath, currentSymlinkPath(c))
+			},
+			want:    "1.20.0",
+			wantErr: false,
+		},
+		{
 			name: "no symlink and no default version",
 			setup: func(c *_config.Config) {
 				// Ensure no symlink exists

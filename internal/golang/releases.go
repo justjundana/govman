@@ -29,8 +29,11 @@ var (
 	versionParseRegex     = regexp.MustCompile(`^(\d+)\.(\d+)(?:\.(\d+))?(?:-?(rc\d+|beta\d+|alpha\d+))?$`)
 	prereleaseNumberRegex = regexp.MustCompile(`\d+$`)
 
-	// VersionExtractRegex extracts a Go version from paths like ".../go1.25.4/bin/go"
-	VersionExtractRegex = regexp.MustCompile(`go(\d+\.\d+(?:\.\d+)?(?:-?(?:rc|beta|alpha)\d*)?)`)
+	// VersionExtractRegex extracts a Go version from a managed toolchain path
+	// like ".../go1.25.4/bin/go" or "...\go1.25.4\bin\go.exe". It only matches
+	// the final version/bin/go component so unrelated parent directory names
+	// such as "go1.2-cache" cannot be mistaken for the active version.
+	VersionExtractRegex = regexp.MustCompile(`(?:^|[/\\])go(\d+\.\d+(?:\.\d+)?(?:-?(?:rc|beta|alpha)\d*)?)[/\\]bin[/\\]go(?:\.exe)?$`)
 )
 
 type releasesCacheKey struct {
