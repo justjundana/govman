@@ -1169,6 +1169,26 @@ func TestManager_getLocalVersion(t *testing.T) {
 			want:    "",
 			wantErr: false,
 		},
+		{
+			name: "local latest alias resolves to newest installed version",
+			setup: func(c *_config.Config) {
+				createInstalledVersion(t, c, "1.19.0")
+				createInstalledVersion(t, c, "1.20.0")
+				os.WriteFile(c.AutoSwitch.ProjectFile, []byte("latest\n"), 0644)
+			},
+			want:    "1.20.0",
+			wantErr: false,
+		},
+		{
+			name: "local stable alias resolves to newest installed version",
+			setup: func(c *_config.Config) {
+				createInstalledVersion(t, c, "1.19.0")
+				createInstalledVersion(t, c, "1.20.0")
+				os.WriteFile(c.AutoSwitch.ProjectFile, []byte("stable\n"), 0644)
+			},
+			want:    "1.20.0",
+			wantErr: false,
+		},
 	}
 
 	for _, tt := range tests {

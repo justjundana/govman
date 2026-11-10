@@ -14,7 +14,7 @@ import (
 )
 
 // getProtectedVersions determines which installed versions should be kept during pruning.
-func getProtectedVersions(mgr *_manager.Manager, installed []string) (map[string]string, error) {
+func getProtectedVersions(mgr *_manager.Manager) (map[string]string, error) {
 	protected := make(map[string]string) // version -> reason
 
 	if current, err := mgr.Current(); err == nil && current != "" {
@@ -31,15 +31,13 @@ func getProtectedVersions(mgr *_manager.Manager, installed []string) (map[string
 
 	cfg := getConfig()
 	if cfg != nil && cfg.AutoSwitch.ProjectFile != "" {
-		localVersion, err := mgr.ReadLocalVersionRaw()
+		localVersion, err := mgr.ResolveLocalVersion()
 		if err != nil {
-			return nil, fmt.Errorf("failed to read project-local version: %w", err)
+			return nil, fmt.Errorf("failed to resolve project-local version: %w", err)
 		}
 		if localVersion != "" {
-			if matchedVersion, err := _util.FindBestMatchingVersion(localVersion, installed); err == nil {
-				if _, exists := protected[matchedVersion]; !exists {
-					protected[matchedVersion] = "project-local (.govman-goversion)"
-				}
+			if _, exists := protected[localVersion]; !exists {
+				protected[localVersion] = "project-local (.govman-goversion)"
 			}
 		}
 	}
@@ -144,7 +142,7 @@ Examples:
 				return nil
 			}
 
-			protected, err := getProtectedVersions(mgr, installed)
+			protected, err := getProtectedVersions(mgr)
 			if err != nil {
 				return err
 			}

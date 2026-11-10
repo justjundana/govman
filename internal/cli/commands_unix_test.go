@@ -272,6 +272,39 @@ func TestCLIUninstallAndPruneCommands(t *testing.T) {
 	}
 }
 
+func TestCLIPruneProtectsLocalAlias(t *testing.T) {
+	config, _ := setupCLICommandTest(t)
+	createCLIInstalledVersion(t, config, "1.25.4", time.Now())
+	createCLIInstalledVersion(t, config, "1.24.3", time.Now())
+
+	if err := os.WriteFile(config.AutoSwitch.ProjectFile, []byte("latest\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeStandaloneCommand(newPruneCmd(), "--yes"); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(config.InstallDir, "go1.25.4")); err != nil {
+		t.Fatalf("prune removed the version selected by the local latest alias: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(config.InstallDir, "go1.24.3")); !os.IsNotExist(err) {
+		t.Fatalf("prune left unused version: %v", err)
+	}
+}
+
+func TestCLIRefreshResolvesLocalAliasWithoutNetwork(t *testing.T) {
+	config, _ := setupCLICommandTest(t)
+	createCLIInstalledVersion(t, config, "1.25.4", time.Now())
+	config.GoReleases.APIURL = "http://127.0.0.1:1"
+
+	if err := os.WriteFile(config.AutoSwitch.ProjectFile, []byte("latest\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeStandaloneCommand(newRefreshCmd()); err != nil {
+		t.Fatalf("refresh with a local latest alias should use installed versions: %v", err)
+	}
+}
+
 func TestCLIInstallExpansionAndFailurePaths(t *testing.T) {
 	config, _ := setupCLICommandTest(t)
 	server := releaseServer(t, `[

@@ -915,6 +915,12 @@ func (m *Manager) resolveLocalVersion() (string, error) {
 		return "", err
 	}
 
+	// Aliases follow the same installed-first semantics as "govman use":
+	// ListInstalled returns the newest version first.
+	if rawVersion == "latest" || rawVersion == "stable" {
+		return installedVersions[0], nil
+	}
+
 	// Find a matching version based on major.minor
 	matchedVersion, err := _util.FindBestMatchingVersion(rawVersion, installedVersions)
 	if err != nil {
@@ -922,6 +928,13 @@ func (m *Manager) resolveLocalVersion() (string, error) {
 	}
 
 	return matchedVersion, nil
+}
+
+// ResolveLocalVersion resolves the project's raw .govman-goversion value to a
+// concrete installed version. It returns an empty string when no local version
+// file exists or no installed version matches.
+func (m *Manager) ResolveLocalVersion() (string, error) {
+	return m.resolveLocalVersion()
 }
 
 // DefaultVersion returns the configured default version string.
