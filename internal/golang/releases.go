@@ -102,6 +102,7 @@ func GetAvailableVersionsWithConfig(includeUnstable bool, apiURL string, cacheDu
 	}
 
 	var versions []string
+	var firstInvalid error
 	for _, release := range releases {
 		if !includeUnstable && !release.Stable {
 			continue
@@ -109,9 +110,20 @@ func GetAvailableVersionsWithConfig(includeUnstable bool, apiURL string, cacheDu
 
 		version := strings.TrimPrefix(release.Version, "go")
 		if _, err := parseVersion(normalizeVersion(version)); err != nil {
-			return nil, fmt.Errorf("go releases API returned invalid version %q: %w", release.Version, err)
+			// The official include=all endpoint still lists the original
+			// Go 1.0 release as "go1", which has no major.minor component.
+			// Skip unsupported legacy or malformed entries instead of
+			// discarding every valid release in the same response.
+			if firstInvalid == nil {
+				firstInvalid = fmt.Errorf("go releases API returned invalid version %q: %w", release.Version, err)
+			}
+			continue
 		}
 		versions = append(versions, version)
+	}
+
+	if len(versions) == 0 && firstInvalid != nil {
+		return nil, firstInvalid
 	}
 
 	sort.Slice(versions, func(i, j int) bool {

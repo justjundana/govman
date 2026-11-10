@@ -1459,7 +1459,8 @@ func TestManagerResolveVersionFromReleaseAPI(t *testing.T) {
 		_, _ = fmt.Fprint(writer, `[
             {"version":"go1.27rc1","stable":false,"files":[]},
             {"version":"go1.26.1","stable":true,"files":[]},
-            {"version":"go1.25.4","stable":true,"files":[]}
+            {"version":"go1.25.4","stable":true,"files":[]},
+            {"version":"go1","stable":true,"files":[]}
         ]`)
 	}))
 	defer server.Close()
