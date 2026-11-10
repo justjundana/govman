@@ -505,7 +505,7 @@ func (m *Manager) ResolveVersion(version string) (string, error) {
 		return versions[0], nil
 	}
 
-	if strings.Count(version, ".") == 1 {
+	if _util.IsPartialVersion(version) {
 		versions, err := m.ListRemote(true)
 		if err != nil {
 			return "", err

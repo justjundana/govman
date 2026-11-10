@@ -2,11 +2,21 @@ package util
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
 	_golang "github.com/justjundana/govman/internal/golang"
 )
+
+var partialVersionRegex = regexp.MustCompile(`^\d+\.\d+$`)
+
+// IsPartialVersion reports whether version is a bare major.minor request such
+// as "1.25". Prerelease versions such as "1.25rc1" are concrete pins and must
+// not be expanded to a patch release.
+func IsPartialVersion(version string) bool {
+	return partialVersionRegex.MatchString(version)
+}
 
 // ExtractMajorMinor extracts the major.minor version from a version string.
 // Examples:
@@ -54,7 +64,7 @@ func FindBestMatchingVersion(requestedVersion string, installedVersions []string
 
 	// Only major.minor requests are flexible. Full stable and prerelease
 	// versions are reproducibility pins and must match exactly.
-	if strings.Count(requestedVersion, ".") != 1 || strings.ContainsAny(requestedVersion, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") {
+	if !IsPartialVersion(requestedVersion) {
 		return "", fmt.Errorf("exact version %s is not installed", requestedVersion)
 	}
 

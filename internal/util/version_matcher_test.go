@@ -4,6 +4,28 @@ import (
 	"testing"
 )
 
+func TestIsPartialVersion(t *testing.T) {
+	tests := []struct {
+		version string
+		want    bool
+	}{
+		{version: "1.25", want: true},
+		{version: "1.25.4", want: false},
+		{version: "1.25rc1", want: false},
+		{version: "1.25beta2", want: false},
+		{version: "1.25alpha1", want: false},
+		{version: "latest", want: false},
+		{version: "stable", want: false},
+		{version: "", want: false},
+	}
+
+	for _, test := range tests {
+		if got := IsPartialVersion(test.version); got != test.want {
+			t.Errorf("IsPartialVersion(%q) = %v, want %v", test.version, got, test.want)
+		}
+	}
+}
+
 func TestExtractMajorMinor(t *testing.T) {
 	tests := []struct {
 		name     string

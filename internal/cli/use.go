@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"strings"
 
 	cobra "github.com/spf13/cobra"
 
@@ -61,7 +60,7 @@ func resolveFullVersion(version string) string {
 // resolveVersionForUse resolves a version argument to a concrete installed version.
 func resolveVersionForUse(mgr *_manager.Manager, version string) (string, error) {
 	isAlias := version == "latest" || version == "stable"
-	isPartialVersion := strings.Count(version, ".") == 1
+	isPartialVersion := _util.IsPartialVersion(version)
 
 	var err error
 	if isAlias {
@@ -95,7 +94,7 @@ func resolveInstalledVersionFromList(requested string, installed []string) (stri
 		_logger.Verbose("Resolved %s to installed version %s", requested, installed[0])
 		return installed[0], nil
 	}
-	if strings.Count(requested, ".") == 1 {
+	if _util.IsPartialVersion(requested) {
 		matched, err := _util.FindBestMatchingVersion(requested, installed)
 		if err != nil {
 			return "", fmt.Errorf("no installed version matches %s: %w", requested, err)

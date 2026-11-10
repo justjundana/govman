@@ -1497,6 +1497,7 @@ func TestManagerResolveVersionFromReleaseAPI(t *testing.T) {
 		{requested: "latest", want: "1.26.1"},
 		{requested: "stable", want: "1.26.1"},
 		{requested: "1.25", want: "1.25.4"},
+		{requested: "1.27rc1", want: "1.27rc1"},
 		{requested: "1.24", wantError: true},
 	} {
 		got, err := manager.ResolveVersion(test.requested)
