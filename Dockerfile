@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM --platform=$BUILDPLATFORM golang:1.25.11-alpine3.24 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.24 AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
