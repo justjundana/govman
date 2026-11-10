@@ -668,9 +668,11 @@ func (s *FishShell) ConfigFile() string {
 }
 
 // PathCommand returns a Fish-compatible command to prepend binPath to PATH.
+// The -P flag prevents fish_add_path from storing the path in the universal
+// fish_user_paths variable, keeping "govman use" session-scoped.
 func (s *FishShell) PathCommand(path string) string {
 	escapedPath := escapeFishPath(path)
-	return fmt.Sprintf(`fish_add_path -p "%s"`, escapedPath)
+	return fmt.Sprintf(`fish_add_path -P -p "%s"`, escapedPath)
 }
 
 // SetupCommands returns the Fish configuration lines to integrate govman.
@@ -717,7 +719,7 @@ func (s *FishShell) SetupCommands(binPath string) []string {
 		"            end",
 		"            return $exit_code",
 		"        end",
-		`        set -l path_lines (string match -r '^fish_add_path -p "[^"]+"$' -- $output)`,
+		`        set -l path_lines (string match -r '^fish_add_path -P -p "[^"]+"$' -- $output)`,
 		`        if test (count $path_lines) -ne 1`,
 		`            echo "govman returned success without one valid PATH command" >&2`,
 		`            return 1`,

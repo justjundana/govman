@@ -437,7 +437,7 @@ func TestFishShell(t *testing.T) {
 	}
 
 	// Test PathCommand
-	if shell.PathCommand("/usr/local/bin") != `fish_add_path -p "/usr/local/bin"` {
+	if shell.PathCommand("/usr/local/bin") != `fish_add_path -P -p "/usr/local/bin"` {
 		t.Errorf("PathCommand output incorrect")
 	}
 
@@ -448,6 +448,9 @@ func TestFishShell(t *testing.T) {
 	}
 	if !strings.Contains(commands[0], "GOVMAN - Go Version Manager") {
 		t.Error("SetupCommands should contain GOVMAN header")
+	}
+	if !strings.Contains(strings.Join(commands, "\n"), `^fish_add_path -P -p "[^"]+"$`) {
+		t.Error("SetupCommands wrapper should accept the session-only fish_add_path -P -p command")
 	}
 
 	// Test ExecutePathCommand
