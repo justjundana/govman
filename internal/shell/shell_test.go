@@ -437,7 +437,7 @@ func TestFishShell(t *testing.T) {
 	}
 
 	// Test PathCommand
-	if shell.PathCommand("/usr/local/bin") != `fish_add_path -P -p "/usr/local/bin"` {
+	if shell.PathCommand("/usr/local/bin") != `fish_add_path -P -p -m "/usr/local/bin"` {
 		t.Errorf("PathCommand output incorrect")
 	}
 
@@ -449,8 +449,12 @@ func TestFishShell(t *testing.T) {
 	if !strings.Contains(commands[0], "GOVMAN - Go Version Manager") {
 		t.Error("SetupCommands should contain GOVMAN header")
 	}
-	if !strings.Contains(strings.Join(commands, "\n"), `^fish_add_path -P -p "[^"]+"$`) {
-		t.Error("SetupCommands wrapper should accept the session-only fish_add_path -P -p command")
+	joined := strings.Join(commands, "\n")
+	if !strings.Contains(joined, `fish_add_path -P -p -m "/usr/local/bin"`) {
+		t.Error("SetupCommands should move the managed bin directory to the front of PATH")
+	}
+	if !strings.Contains(joined, `^fish_add_path(?: -P)? -p(?: -m)? "[^"]+"$`) {
+		t.Error("SetupCommands wrapper should accept old and new fish_add_path commands")
 	}
 
 	// Test ExecutePathCommand
@@ -1906,6 +1910,75 @@ fi
 	return path
 }
 
+func fishBinary(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("fish")
+	if err != nil {
+		t.Skip("fish is not available")
+	}
+	return path
+}
+
+func resultLine(output, prefix string) string {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		}
+	}
+	return ""
+}
+
+func resolvedPath(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("resolve %q: %v", path, err)
+	}
+	return resolved
+}
+
+func writeFakeGo(t *testing.T, binDir, version string) {
+	t.Helper()
+	if err := os.MkdirAll(binDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+case "$1" in
+    version) echo "go version go%s linux/amd64" ;;
+    env) echo "/tmp/govman-test-gopath" ;;
+    *) exit 0 ;;
+esac
+`, version)
+	if err := os.WriteFile(filepath.Join(binDir, "go"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeMockFishGovman(t *testing.T, binDir string) string {
+	t.Helper()
+	if err := os.MkdirAll(binDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GOVMAN_TEST_LOG"
+if [[ "$GOVMAN_TEST_MODE" == "missing-path" ]]; then
+    echo "command completed without a path"
+    exit 0
+fi
+case "$*" in
+    *"use default"*) echo "fish_add_path -P -p -m \"$GOVMAN_TEST_DEFAULT\"" ;;
+    *"use "*) echo "fish_add_path -P -p -m \"$GOVMAN_TEST_TARGET\"" ;;
+    *) echo "unexpected args: $*" >&2; exit 1 ;;
+esac
+`
+	path := filepath.Join(binDir, "govman")
+	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestGeneratedBashWrapperExecutesOnce(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is not available")
@@ -2013,6 +2086,180 @@ func TestGeneratedBashAutoSwitchAndDefaultRestore(t *testing.T) {
 				t.Fatalf("default was not restored after leaving project: %q", callText)
 			}
 		})
+	}
+}
+
+func TestFishPathCommandMovesExistingPathToFront(t *testing.T) {
+	fishPath := fishBinary(t)
+	firstDir := t.TempDir()
+	targetDir := t.TempDir()
+
+	script := fmt.Sprintf(`set -gx PATH "%s" "%s" /usr/bin /bin
+%s
+echo "RESULT:"$PATH[1]
+`, escapeFishPath(firstDir), escapeFishPath(targetDir), (&FishShell{}).PathCommand(targetDir))
+
+	output, err := exec.Command(fishPath, "--no-config", "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("fish command failed: %v\n%s", err, output)
+	}
+
+	got := resolvedPath(t, resultLine(string(output), "RESULT:"))
+	want := resolvedPath(t, targetDir)
+	if got != want {
+		t.Fatalf("PATH[1] = %q, want %q\n%s", got, want, output)
+	}
+}
+
+func TestGeneratedFishWrapperExecutesPathCommand(t *testing.T) {
+	fishPath := fishBinary(t)
+	for _, mode := range []string{"valid", "missing-path"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			binDir := filepath.Join(root, "managed", "bin")
+			targetDir := filepath.Join(root, "versions", "go1.20.14", "bin")
+			writeFakeGo(t, targetDir, "1.20.14")
+			writeMockFishGovman(t, binDir)
+			logPath := filepath.Join(root, "calls.log")
+
+			shell := &FishShell{options: &IntegrationOptions{BinPath: binDir, AutoSwitch: false}}
+			script := strings.Join(shell.SetupCommands(binDir), "\n") + "\n" +
+				`govman --verbose --config "/config path/config.yaml" use 1.25` + "\n" +
+				`set -l wrapper_status $status` + "\n" +
+				`echo "RESULT:"$PATH[1]` + "\n" +
+				`exit $wrapper_status` + "\n"
+
+			command := exec.Command(fishPath, "--no-config", "-c", script)
+			command.Env = append(os.Environ(),
+				"GOVMAN_TEST_LOG="+logPath,
+				"GOVMAN_TEST_TARGET="+targetDir,
+				"GOVMAN_TEST_DEFAULT="+targetDir,
+				"GOVMAN_TEST_MODE="+mode,
+			)
+			output, err := command.CombinedOutput()
+			if mode == "valid" {
+				if err != nil {
+					t.Fatalf("generated Fish wrapper failed: %v\n%s", err, output)
+				}
+				got := resolvedPath(t, resultLine(string(output), "RESULT:"))
+				want := resolvedPath(t, targetDir)
+				if got != want {
+					t.Fatalf("PATH[1] = %q, want %q\n%s", got, want, output)
+				}
+			} else if err == nil {
+				t.Fatalf("wrapper accepted success without a PATH command: %s", output)
+			} else if !strings.Contains(string(output), "one valid PATH command") {
+				t.Fatalf("unexpected missing-path error: %v\n%s", err, output)
+			}
+
+			calls, readErr := os.ReadFile(logPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
+			if len(lines) != 1 || !strings.Contains(lines[0], "use 1.25") {
+				t.Fatalf("govman invocation = %q, want one use 1.25 call", calls)
+			}
+		})
+	}
+}
+
+func TestGeneratedFishStartupMovesDefaultBinToFront(t *testing.T) {
+	fishPath := fishBinary(t)
+	root := t.TempDir()
+	staleBin := filepath.Join(root, "versions", "go1.14.15", "bin")
+	managedBin := filepath.Join(root, "managed", "bin")
+	writeFakeGo(t, staleBin, "1.14.15")
+	writeFakeGo(t, managedBin, "1.27.2")
+
+	shell := &FishShell{options: &IntegrationOptions{BinPath: managedBin, AutoSwitch: false}}
+	script := fmt.Sprintf(`set -gx PATH "%s" "%s" /usr/bin /bin
+%s
+echo "RESULT:"(command -v go)
+`, escapeFishPath(staleBin), escapeFishPath(managedBin), strings.Join(shell.SetupCommands(managedBin), "\n"))
+
+	output, err := exec.Command(fishPath, "--no-config", "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("fish command failed: %v\n%s", err, output)
+	}
+
+	got := resolvedPath(t, resultLine(string(output), "RESULT:"))
+	want := resolvedPath(t, filepath.Join(managedBin, "go"))
+	if got != want {
+		t.Fatalf("go resolves to %q, want managed default %q\n%s", got, want, output)
+	}
+}
+
+func TestGeneratedFishAutoSwitchAndDefaultRestore(t *testing.T) {
+	fishPath := fishBinary(t)
+	root := t.TempDir()
+	binDir := filepath.Join(root, "managed", "bin")
+	installDir := filepath.Join(root, "versions")
+	oldBin := filepath.Join(installDir, "go1.14.15", "bin")
+	targetBin := filepath.Join(installDir, "go1.20.14", "bin")
+	projectDir := filepath.Join(root, "project")
+	outsideDir := filepath.Join(root, "outside")
+	for _, directory := range []string{projectDir, outsideDir} {
+		if err := os.MkdirAll(directory, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFakeGo(t, oldBin, "1.14.15")
+	writeFakeGo(t, targetBin, "1.20.14")
+	writeMockFishGovman(t, binDir)
+	if err := os.WriteFile(filepath.Join(projectDir, ".govman-goversion"), []byte("1.20\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(root, "calls.log")
+
+	shell := &FishShell{options: &IntegrationOptions{
+		BinPath:     binDir,
+		ProjectFile: ".govman-goversion",
+		InstallDir:  installDir,
+		AutoSwitch:  true,
+	}}
+	script := fmt.Sprintf(`set -gx PATH "%s" "%s" /usr/bin /bin
+cd "%s"
+%s
+echo "RESULT:project:"(command -v go)
+cd "%s"
+govman_auto_switch
+echo "RESULT:default:"(command -v go)
+`, escapeFishPath(oldBin), escapeFishPath(targetBin), escapeFishPath(projectDir), strings.Join(shell.SetupCommands(binDir), "\n"), escapeFishPath(outsideDir))
+
+	command := exec.Command(fishPath, "--no-config", "-c", script)
+	command.Env = append(os.Environ(),
+		"GOVMAN_TEST_LOG="+logPath,
+		"GOVMAN_TEST_TARGET="+targetBin,
+		"GOVMAN_TEST_DEFAULT="+oldBin,
+	)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("generated Fish auto-switch failed: %v\n%s", err, output)
+	}
+
+	gotProject := resolvedPath(t, resultLine(string(output), "RESULT:project:"))
+	wantProject := resolvedPath(t, filepath.Join(targetBin, "go"))
+	if gotProject != wantProject {
+		t.Fatalf("project go resolves to %q, want %q\n%s", gotProject, wantProject, output)
+	}
+
+	gotDefault := resolvedPath(t, resultLine(string(output), "RESULT:default:"))
+	wantDefault := resolvedPath(t, filepath.Join(oldBin, "go"))
+	if gotDefault != wantDefault {
+		t.Fatalf("default go resolves to %q, want %q\n%s", gotDefault, wantDefault, output)
+	}
+
+	calls, readErr := os.ReadFile(logPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	callText := string(calls)
+	if !strings.Contains(callText, "use 1.20") {
+		t.Fatalf("project version was not activated: %q", callText)
+	}
+	if !strings.Contains(callText, "use default") {
+		t.Fatalf("default was not restored after leaving project: %q", callText)
 	}
 }
 
