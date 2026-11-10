@@ -16,6 +16,13 @@ var (
 	execLookPath = exec.LookPath
 	userHomeDir  = os.UserHomeDir
 	newlineRegex = regexp.MustCompile(`\n{3,}`)
+
+	// stdoutIsTerminal reports whether stdout is attached to an interactive
+	// terminal. It is a variable so tests can simulate captured output.
+	stdoutIsTerminal = func() bool {
+		info, err := os.Stdout.Stat()
+		return err == nil && info.Mode()&os.ModeCharDevice != 0
+	}
 )
 
 const (
@@ -447,6 +454,18 @@ func (s *BashShell) SetupCommands(binPath string) []string {
 	return commands
 }
 
+// printPathHint writes direct-invocation instructions to stderr only when
+// stdout is an interactive terminal. Generated shell wrappers capture stdout
+// and apply the PATH command themselves, so the hint is redundant noise there.
+func printPathHint(lines ...string) {
+	if !stdoutIsTerminal() {
+		return
+	}
+	for _, line := range lines {
+		_, _ = fmt.Fprintln(os.Stderr, line)
+	}
+}
+
 // ExecutePathCommand outputs the PATH command for automatic execution via eval.
 func (s *BashShell) ExecutePathCommand(path string) error {
 	if err := validateBinPath(path); err != nil {
@@ -459,8 +478,10 @@ func (s *BashShell) ExecutePathCommand(path string) error {
 	fmt.Println(pathCmd)
 
 	// Instructions to stderr so they don't interfere with eval
-	_, _ = fmt.Fprintf(os.Stderr, "# To apply to current session, run:\n")
-	_, _ = fmt.Fprintf(os.Stderr, "# eval \"$(govman use <version>)\"\n")
+	printPathHint(
+		"# To apply to current session, run:",
+		`# eval "$(govman use <version>)"`,
+	)
 
 	return nil
 }
@@ -637,8 +658,10 @@ func (s *ZshShell) ExecutePathCommand(path string) error {
 	pathCmd := s.PathCommand(path)
 	fmt.Println(pathCmd)
 
-	_, _ = fmt.Fprintf(os.Stderr, "# To apply to current session, run:\n")
-	_, _ = fmt.Fprintf(os.Stderr, "# eval \"$(govman use <version>)\"\n")
+	printPathHint(
+		"# To apply to current session, run:",
+		`# eval "$(govman use <version>)"`,
+	)
 
 	return nil
 }
@@ -819,8 +842,10 @@ func (s *FishShell) ExecutePathCommand(path string) error {
 	pathCmd := s.PathCommand(path)
 	fmt.Println(pathCmd)
 
-	_, _ = fmt.Fprintf(os.Stderr, "# To apply to current session, run:\n")
-	_, _ = fmt.Fprintf(os.Stderr, "# eval (govman use <version>)\n")
+	printPathHint(
+		"# To apply to current session, run:",
+		"# eval (govman use <version>)",
+	)
 
 	return nil
 }
@@ -1033,8 +1058,10 @@ func (s *PowerShell) ExecutePathCommand(path string) error {
 	pathCmd := s.PathCommand(path)
 	fmt.Println(pathCmd)
 
-	_, _ = fmt.Fprintf(os.Stderr, "# To apply to current session, run:\n")
-	_, _ = fmt.Fprintf(os.Stderr, "# govman use <version> | Invoke-Expression\n")
+	printPathHint(
+		"# To apply to current session, run:",
+		"# govman use <version> | Invoke-Expression",
+	)
 
 	return nil
 }
@@ -1106,8 +1133,10 @@ func (s *CmdShell) ExecutePathCommand(path string) error {
 	pathCmd := s.PathCommand(path)
 	fmt.Println(pathCmd)
 
-	fmt.Fprintln(os.Stderr, "REM To apply to current session, copy and run:")
-	_, _ = fmt.Fprintf(os.Stderr, "REM %s\n", pathCmd)
+	printPathHint(
+		"REM To apply to current session, copy and run:",
+		"REM "+pathCmd,
+	)
 
 	return nil
 }

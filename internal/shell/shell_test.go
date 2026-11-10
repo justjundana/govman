@@ -1363,6 +1363,80 @@ func TestExecutePathCommandErrors(t *testing.T) {
 	}
 }
 
+func capturePathCommandOutput(t *testing.T, shell Shell, path string) (string, string) {
+	t.Helper()
+
+	oldStdout := os.Stdout
+	oldStderr := os.Stderr
+	rOut, wOut, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rErr, wErr, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = wOut
+	os.Stderr = wErr
+
+	execErr := shell.ExecutePathCommand(path)
+
+	wOut.Close()
+	wErr.Close()
+	os.Stdout = oldStdout
+	os.Stderr = oldStderr
+
+	outBytes, _ := io.ReadAll(rOut)
+	errBytes, _ := io.ReadAll(rErr)
+	rOut.Close()
+	rErr.Close()
+
+	if execErr != nil {
+		t.Fatalf("ExecutePathCommand failed: %v", execErr)
+	}
+	return string(outBytes), string(errBytes)
+}
+
+func TestExecutePathCommandHintOnlyForTerminal(t *testing.T) {
+	testCases := []struct {
+		name  string
+		shell Shell
+		hint  string
+	}{
+		{name: "bash", shell: &BashShell{}, hint: "# To apply to current session, run:"},
+		{name: "zsh", shell: &ZshShell{}, hint: "# To apply to current session, run:"},
+		{name: "fish", shell: &FishShell{}, hint: "# To apply to current session, run:"},
+		{name: "powershell", shell: &PowerShell{}, hint: "# To apply to current session, run:"},
+		{name: "cmd", shell: &CmdShell{}, hint: "REM To apply to current session, copy and run:"},
+	}
+
+	original := stdoutIsTerminal
+	defer func() { stdoutIsTerminal = original }()
+
+	for _, tc := range testCases {
+		for _, terminal := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/terminal=%t", tc.name, terminal), func(t *testing.T) {
+				stdoutIsTerminal = func() bool { return terminal }
+
+				out, errOut := capturePathCommandOutput(t, tc.shell, ".")
+
+				if !strings.Contains(out, tc.shell.PathCommand(".")) {
+					t.Fatalf("stdout missing PATH command: %q", out)
+				}
+				if terminal {
+					if !strings.Contains(errOut, tc.hint) {
+						t.Fatalf("stderr missing hint for terminal output: %q", errOut)
+					}
+					return
+				}
+				if strings.Contains(errOut, tc.hint) {
+					t.Fatalf("stderr contains hint for captured output: %q", errOut)
+				}
+			})
+		}
+	}
+}
+
 func TestInitializeShellErrors(t *testing.T) {
 	testCases := []struct {
 		name        string
