@@ -397,8 +397,15 @@ function Add-ToPath {
         $env:PATH = if ([string]::IsNullOrEmpty($env:PATH)) { $InstallDir } else { "$($env:PATH);$InstallDir" }
     }
 
-    # Run govman init for additional setup
+    # Create the Command Prompt wrapper first: it provides the "govman"
+    # command in both cmd.exe and PowerShell. Then configure PowerShell
+    # integration for automatic version switching.
     try {
+        $wrapperOutput = & $govmanBinary init --force --shell cmd 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "govman init --shell cmd exited with code $LASTEXITCODE`: $wrapperOutput"
+        }
+
         $initOutput = & $govmanBinary init --force --shell powershell 2>&1
         if ($LASTEXITCODE -eq 0) {
             Print-Success "Shell configuration completed successfully"
@@ -406,7 +413,7 @@ function Add-ToPath {
                 Write-Host $initOutput
             }
         } else {
-            throw "govman init exited with code $LASTEXITCODE`: $initOutput"
+            throw "govman init --shell powershell exited with code $LASTEXITCODE`: $initOutput"
         }
     }
     catch {
