@@ -1785,6 +1785,51 @@ func writeTestArchive(t *testing.T, directory, name string, data []byte) string 
 	return path
 }
 
+func TestAcquireCacheLockReclaimsStaleLock(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "archive.tar.gz.lock")
+	if err := os.WriteFile(lockPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	staleTime := time.Now().Add(-cacheLockStaleAfter - time.Minute)
+	if err := os.Chtimes(lockPath, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+
+	// A wait longer than the caller's normal lock timeout must not be spent
+	// waiting for a lock left behind by a crashed process.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	unlock, err := acquireCacheLock(ctx, lockPath, time.Hour)
+	if err != nil {
+		t.Fatalf("stale cache lock was not reclaimed: %v", err)
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("reclaimed lock was not created: %v", err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatalf("unlock: %v", err)
+	}
+	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
+		t.Fatalf("unlock left lock file behind: %v", err)
+	}
+}
+
+func TestAcquireCacheLockDoesNotStealFreshLock(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "archive.tar.gz.lock")
+	if err := os.WriteFile(lockPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := acquireCacheLock(ctx, lockPath, time.Hour); err == nil {
+		t.Fatal("acquired a lock held by another live process")
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("fresh lock was removed: %v", err)
+	}
+}
+
 func TestDownloader_installArchiveTransactional(t *testing.T) {
 	config := createTestConfig(t)
 	downloader := createTestDownloader(t, config)
