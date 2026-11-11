@@ -31,6 +31,38 @@ func ExtractMajorMinor(version string) string {
 	return version
 }
 
+// IsPrereleaseVersion reports whether a version carries a prerelease tag.
+// The managed version format only uses rc, beta, and alpha suffixes.
+func IsPrereleaseVersion(version string) bool {
+	return strings.Contains(version, "rc") ||
+		strings.Contains(version, "beta") ||
+		strings.Contains(version, "alpha")
+}
+
+// LatestStableVersion returns the highest stable version from versions.
+// It reports false when versions contains no stable release, so aliases such
+// as "latest" and "stable" never resolve to a prerelease.
+func LatestStableVersion(versions []string) (string, bool) {
+	var best string
+	for _, version := range versions {
+		if IsPrereleaseVersion(version) {
+			continue
+		}
+		if best == "" {
+			best = version
+			continue
+		}
+		comparison, err := _golang.CompareVersions(version, best)
+		if err != nil {
+			continue
+		}
+		if comparison > 0 {
+			best = version
+		}
+	}
+	return best, best != ""
+}
+
 // FindBestMatchingVersion finds the best matching installed version for a requested version.
 // A major.minor request matches the highest installed patch. Full stable and
 // prerelease versions are exact pins.

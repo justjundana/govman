@@ -146,6 +146,9 @@ func (m *Manager) Uninstall(version string) error {
 		return fmt.Errorf("go version %s is not installed", version)
 	}
 
+	if m.config.DefaultVersion == version {
+		return fmt.Errorf("cannot uninstall default version %s; activate a different default version first", version)
+	}
 	m.logger.InternalProgress("Checking if version is currently active")
 	current, err := m.Current()
 	if err == nil && current == version {
@@ -153,9 +156,6 @@ func (m *Manager) Uninstall(version string) error {
 	}
 	if err != nil && !errors.Is(err, ErrNoActiveVersion) && !errors.Is(err, ErrUnmanagedGo) {
 		return fmt.Errorf("failed to determine active Go version: %w", err)
-	}
-	if m.config.DefaultVersion == version {
-		return fmt.Errorf("cannot uninstall default version %s; activate a different default version first", version)
 	}
 	localVersion, err := m.resolveLocalVersion()
 	if err != nil {
@@ -339,11 +339,11 @@ func (m *Manager) CurrentGlobal() (string, error) {
 		if os.IsNotExist(err) {
 			if m.config.DefaultVersion != "" {
 				if m.IsInstalled(m.config.DefaultVersion) {
-					return "", fmt.Errorf("no active Go version found - default version %s is configured but symlink is missing. Run 'govman use %s' to activate it",
-						m.config.DefaultVersion, m.config.DefaultVersion)
+					return "", fmt.Errorf("%w: default version %s is configured but symlink is missing. Run 'govman use %s' to activate it",
+						ErrNoActiveVersion, m.config.DefaultVersion, m.config.DefaultVersion)
 				} else {
-					return "", fmt.Errorf("no active Go version found - default version %s is configured but not installed. Run 'govman install %s' first, then 'govman use %s'",
-						m.config.DefaultVersion, m.config.DefaultVersion, m.config.DefaultVersion)
+					return "", fmt.Errorf("%w: default version %s is configured but not installed. Run 'govman install %s' first, then 'govman use %s'",
+						ErrNoActiveVersion, m.config.DefaultVersion, m.config.DefaultVersion, m.config.DefaultVersion)
 				}
 			}
 
@@ -915,10 +915,14 @@ func (m *Manager) resolveLocalVersion() (string, error) {
 		return "", err
 	}
 
-	// Aliases follow the same installed-first semantics as "govman use":
-	// ListInstalled returns the newest version first.
+	// Aliases follow the same installed-first semantics as "govman use", but
+	// only stable releases satisfy "latest" and "stable".
 	if rawVersion == "latest" || rawVersion == "stable" {
-		return installedVersions[0], nil
+		resolved, ok := _util.LatestStableVersion(installedVersions)
+		if !ok {
+			return "", nil
+		}
+		return resolved, nil
 	}
 
 	// Find a matching version based on major.minor
