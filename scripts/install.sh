@@ -528,16 +528,23 @@ check_existing_installation() {
     local govman_dir="$HOME/.govman"
     local shell_config binary_path
     local binary_found=false
+    local binary_present=false
     local config_found=false
     local command_found=false
-         print_step "Checking for existing installation..."
-         # Check binary directory
+
+    print_step "Checking for existing installation..."
+
+    # A file at the expected path only counts as installed when it actually runs.
     binary_path="$install_dir/govman"
     is_windows && binary_path="${binary_path}.exe"
     if [[ -f "$binary_path" ]]; then
-        binary_found=true
+        binary_present=true
+        if "$binary_path" --version >/dev/null 2>&1; then
+            binary_found=true
+        fi
     fi
-         # Check shell configurations
+
+    # Check shell configurations
     get_shell_configs
     for shell_config in "${SHELL_CONFIGS[@]}"; do
         if [[ -f "$shell_config" ]] && grep -Fxq "# GOVMAN - Go Version Manager" "$shell_config" 2>/dev/null; then
@@ -545,33 +552,36 @@ check_existing_installation() {
             break
         fi
     done
-         # Check if govman command is available in PATH
-    if command -v govman >/dev/null 2>&1; then
+
+    # Check if govman command is available in PATH
+    if command -v govman >/dev/null 2>&1 && govman --version >/dev/null 2>&1; then
         command_found=true
     fi
-         # If any installation traces found, show details and exit
-    if [[ "$binary_found" == true || "$config_found" == true || "$command_found" == true ]]; then
+
+    # Only a working installation blocks reinstallation. Stale profile markers
+    # and invalid binaries are repaired by this installer.
+    if [[ "$binary_found" == true || "$command_found" == true ]]; then
         echo
         print_separator "┄"
         echo -e "${BOLD}${WHITE}Existing Installation Detected:${NC}"
         print_separator "┄"
-                 if [[ "$binary_found" == true ]]; then
+        if [[ "$binary_found" == true ]]; then
             echo -e "${GREEN} ${CHECKMARK}${NC} Binary found: ${BOLD}$binary_path${NC}"
         fi
-                 if [[ "$config_found" == true ]]; then
-            echo -e "${GREEN} ${CHECKMARK}${NC} Shell configuration: ${BOLD}Found in PATH${NC}"
+        if [[ "$config_found" == true ]]; then
+            echo -e "${GREEN} ${CHECKMARK}${NC} Shell configuration: ${BOLD}${shell_config}${NC}"
         fi
-                 if [[ "$command_found" == true ]]; then
+        if [[ "$command_found" == true ]]; then
             local version
             version=$(govman --version 2>/dev/null | head -1 || echo "unknown")
             echo -e "${GREEN} ${CHECKMARK}${NC} Command available: ${BOLD}govman${NC} ${DIM}($version)${NC}"
         fi
-                 if [[ -d "$govman_dir" ]]; then
+        if [[ -d "$govman_dir" ]]; then
             local dir_size
             dir_size=$(du -sh "$govman_dir" 2>/dev/null | cut -f1 || echo "unknown")
             echo -e "${BLUE} ${INFO}${NC} Data directory: ${BOLD}$govman_dir${NC} ${DIM}($dir_size)${NC}"
         fi
-                 print_separator "┄"
+        print_separator "┄"
         echo
         print_warning "govman is already installed on this system!"
         echo
@@ -588,10 +598,16 @@ check_existing_installation() {
         print_separator "═"
         echo
         exit 0
-    else
-        print_success "No existing installation found - proceeding with fresh install"
-        echo
     fi
+
+    if [[ "$binary_present" == true ]]; then
+        print_warning "Existing govman binary is invalid and will be replaced"
+    fi
+    if [[ "$config_found" == true ]]; then
+        print_warning "Existing govman shell configuration is incomplete and will be refreshed"
+    fi
+    print_success "No working installation found - proceeding with install"
+    echo
 }
  # Main installation function
 main() {
