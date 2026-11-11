@@ -437,7 +437,7 @@ func TestFishShell(t *testing.T) {
 	}
 
 	// Test PathCommand
-	if shell.PathCommand("/usr/local/bin") != `fish_add_path -P -p -m "/usr/local/bin"` {
+	if shell.PathCommand("/usr/local/bin") != `fish_add_path -g -P -p -m "/usr/local/bin"` {
 		t.Errorf("PathCommand output incorrect")
 	}
 
@@ -450,10 +450,10 @@ func TestFishShell(t *testing.T) {
 		t.Error("SetupCommands should contain GOVMAN header")
 	}
 	joined := strings.Join(commands, "\n")
-	if !strings.Contains(joined, `fish_add_path -P -p -m "/usr/local/bin"`) {
+	if !strings.Contains(joined, `fish_add_path -g -P -p -m "/usr/local/bin"`) {
 		t.Error("SetupCommands should move the managed bin directory to the front of PATH")
 	}
-	if !strings.Contains(joined, `^fish_add_path(?: -P)? -p(?: -m)? "[^"]+"$`) {
+	if !strings.Contains(joined, `^fish_add_path(?: -g)?(?: -P)? -p(?: -m)? "[^"]+"$`) {
 		t.Error("SetupCommands wrapper should accept old and new fish_add_path commands")
 	}
 
@@ -1610,9 +1610,21 @@ func TestEscapeFunctions(t *testing.T) {
 			function: escapeBashPath,
 		},
 		{
+			name:     "escapeBashPath preserves exclamation mark",
+			input:    `/path/with!bang`,
+			expected: `/path/with!bang`,
+			function: escapeBashPath,
+		},
+		{
 			name:     "escapeFishPath with special chars",
 			input:    `/path/with"special$chars\`,
 			expected: `/path/with\"special\$chars\\`,
+			function: escapeFishPath,
+		},
+		{
+			name:     "escapeFishPath preserves single quote",
+			input:    `/path/with'quote`,
+			expected: `/path/with'quote`,
 			function: escapeFishPath,
 		},
 		{
@@ -1636,6 +1648,21 @@ func TestEscapeFunctions(t *testing.T) {
 				t.Errorf("Expected %q, got %q", tc.expected, result)
 			}
 		})
+	}
+}
+
+func TestPathCommandsPreserveShellSpecialCharacters(t *testing.T) {
+	bashPath := "/tmp/audit!bang/bin"
+	if got, want := (&BashShell{}).PathCommand(bashPath), `export PATH="/tmp/audit!bang/bin:$PATH"`; got != want {
+		t.Fatalf("Bash PathCommand = %q, want %q", got, want)
+	}
+	if got, want := (&ZshShell{}).PathCommand(bashPath), `export PATH="/tmp/audit!bang/bin:$PATH"`; got != want {
+		t.Fatalf("Zsh PathCommand = %q, want %q", got, want)
+	}
+
+	fishPath := "/tmp/audit'quote/bin"
+	if got, want := (&FishShell{}).PathCommand(fishPath), `fish_add_path -g -P -p -m "/tmp/audit'quote/bin"`; got != want {
+		t.Fatalf("Fish PathCommand = %q, want %q", got, want)
 	}
 }
 
@@ -2293,8 +2320,8 @@ if [[ "$GOVMAN_TEST_MODE" == "missing-path" ]]; then
     exit 0
 fi
 case "$*" in
-    *"use default"*) echo "fish_add_path -P -p -m \"$GOVMAN_TEST_DEFAULT\"" ;;
-    *"use "*) echo "fish_add_path -P -p -m \"$GOVMAN_TEST_TARGET\"" ;;
+    *"use default"*) echo "fish_add_path -g -P -p -m \"$GOVMAN_TEST_DEFAULT\"" ;;
+    *"use "*) echo "fish_add_path -g -P -p -m \"$GOVMAN_TEST_TARGET\"" ;;
     *) echo "unexpected args: $*" >&2; exit 1 ;;
 esac
 `

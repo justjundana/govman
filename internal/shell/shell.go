@@ -150,7 +150,6 @@ func escapeBashPath(path string) string {
 		`"`, `\"`,
 		`$`, `\$`,
 		"`", "\\`",
-		`!`, `\!`,
 	)
 	return replacer.Replace(path)
 }
@@ -162,7 +161,6 @@ func escapeFishPath(path string) string {
 		`\`, `\\`,
 		`"`, `\"`,
 		`$`, `\$`,
-		`'`, `\'`,
 	)
 	return replacer.Replace(path)
 }
@@ -691,13 +689,15 @@ func (s *FishShell) ConfigFile() string {
 }
 
 // PathCommand returns a Fish-compatible command to prepend binPath to PATH.
-// The -P flag prevents fish_add_path from storing the path in the universal
-// fish_user_paths variable, keeping "govman use" session-scoped. The -m flag
-// moves an already-present directory to the front instead of leaving it in
-// place, which is required when older releases added version paths globally.
+// The -g and -P flags prevent fish_add_path from storing the path in the
+// universal fish_user_paths variable, keeping "govman use" session-scoped.
+// Fish 3.2.0 needs -g as well: -P alone sets a function-local PATH there, so
+// the selected toolchain would never reach the caller. The -m flag moves an
+// already-present directory to the front instead of leaving it in place,
+// which is required when older releases added version paths globally.
 func (s *FishShell) PathCommand(path string) string {
 	escapedPath := escapeFishPath(path)
-	return fmt.Sprintf(`fish_add_path -P -p -m "%s"`, escapedPath)
+	return fmt.Sprintf(`fish_add_path -g -P -p -m "%s"`, escapedPath)
 }
 
 // SetupCommands returns the Fish configuration lines to integrate govman.
@@ -714,7 +714,7 @@ func (s *FishShell) SetupCommands(binPath string) []string {
 
 	commands := []string{
 		"# GOVMAN - Go Version Manager",
-		fmt.Sprintf(`fish_add_path -P -p -m "%s"`, escapedPath),
+		fmt.Sprintf(`fish_add_path -g -P -p -m "%s"`, escapedPath),
 		"set -gx GOTOOLCHAIN local",
 		"",
 		"# Ensure GOBIN and GOPATH/bin are available",
@@ -744,7 +744,7 @@ func (s *FishShell) SetupCommands(binPath string) []string {
 		"            end",
 		"            return $exit_code",
 		"        end",
-		`        set -l path_lines (string match -r '^fish_add_path(?: -P)? -p(?: -m)? "[^"]+"$' -- $output)`,
+		`        set -l path_lines (string match -r '^fish_add_path(?: -g)?(?: -P)? -p(?: -m)? "[^"]+"$' -- $output)`,
 		`        if test (count $path_lines) -ne 1`,
 		`            echo "govman returned success without one valid PATH command; run 'govman init --force --shell fish' and restart Fish" >&2`,
 		`            return 1`,
