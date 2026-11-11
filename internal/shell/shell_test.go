@@ -1967,6 +1967,258 @@ func TestAutoSwitchPartialVersionComparison(t *testing.T) {
 	}
 }
 
+func TestAutoSwitchPrereleaseVersionComparisonScript(t *testing.T) {
+	testCases := []struct {
+		name  string
+		shell Shell
+		want  []string
+	}{
+		{
+			name:  "Bash",
+			shell: &BashShell{},
+			want: []string{
+				`s/^([0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?).*/\1/`,
+				`^[0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?$`,
+				`^[0-9]+\.[0-9]+$`,
+			},
+		},
+		{
+			name:  "Zsh",
+			shell: &ZshShell{},
+			want: []string{
+				`s/^([0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?).*/\1/`,
+				`^[0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?$`,
+				`^[0-9]+\.[0-9]+$`,
+			},
+		},
+		{
+			name:  "Fish",
+			shell: &FishShell{},
+			want: []string{
+				`s/^([0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?).*/\1/`,
+				`^[0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?$`,
+				`string match -qr '^[0-9]+\.[0-9]+$'`,
+			},
+		},
+		{
+			name:  "PowerShell",
+			shell: &PowerShell{},
+			want: []string{
+				`go version go(\d+\.\d+(?:\.\d+)?(?:-?(?:rc|beta|alpha)\d*)?)`,
+				`$requiredVersion -match '^\d+\.\d+$'`,
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			joined := strings.Join(tc.shell.SetupCommands("/usr/local/bin"), "\n")
+			for _, want := range tc.want {
+				if !strings.Contains(joined, want) {
+					t.Errorf("%s SetupCommands should contain %q for prerelease comparison", tc.name, want)
+				}
+			}
+		})
+	}
+}
+
+type autoSwitchPrereleaseCase struct {
+	name            string
+	activeVersion   string
+	requiredVersion string
+	wantSwitch      bool
+}
+
+func autoSwitchPrereleaseCases() []autoSwitchPrereleaseCase {
+	return []autoSwitchPrereleaseCase{
+		{name: "same rc prerelease", activeVersion: "1.27rc1", requiredVersion: "1.27rc1"},
+		{name: "different rc prerelease", activeVersion: "1.27rc2", requiredVersion: "1.27rc1", wantSwitch: true},
+		{name: "same alpha prerelease", activeVersion: "1.27alpha1", requiredVersion: "1.27alpha1"},
+		{name: "different beta prerelease", activeVersion: "1.27beta2", requiredVersion: "1.27beta1", wantSwitch: true},
+		{name: "stable bare version matches partial", activeVersion: "1.27", requiredVersion: "1.27"},
+		{name: "stable patch matches partial", activeVersion: "1.27.2", requiredVersion: "1.27"},
+		{name: "prerelease does not match stable partial", activeVersion: "1.27rc1", requiredVersion: "1.27", wantSwitch: true},
+		{name: "stable patch matches exact", activeVersion: "1.27.2", requiredVersion: "1.27.2"},
+		{name: "stable patch does not match prerelease", activeVersion: "1.27.2", requiredVersion: "1.27rc1", wantSwitch: true},
+	}
+}
+
+func TestGeneratedBashAutoSwitchPrereleaseComparison(t *testing.T) {
+	shellPath, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not available")
+	}
+	for _, tc := range autoSwitchPrereleaseCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			runBashAutoSwitchPrereleaseCase(t, shellPath, tc)
+		})
+	}
+}
+
+func TestGeneratedZshAutoSwitchPrereleaseComparison(t *testing.T) {
+	shellPath, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh is not available")
+	}
+	for _, tc := range autoSwitchPrereleaseCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			runZshAutoSwitchPrereleaseCase(t, shellPath, tc)
+		})
+	}
+}
+
+func TestGeneratedFishAutoSwitchPrereleaseComparison(t *testing.T) {
+	shellPath := fishBinary(t)
+	for _, tc := range autoSwitchPrereleaseCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			runFishAutoSwitchPrereleaseCase(t, shellPath, tc)
+		})
+	}
+}
+
+func runBashAutoSwitchPrereleaseCase(t *testing.T, shellPath string, tc autoSwitchPrereleaseCase) {
+	t.Helper()
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	installDir := filepath.Join(root, "versions")
+	activeBin := filepath.Join(installDir, "go"+tc.activeVersion, "bin")
+	projectDir := filepath.Join(root, "project")
+	for _, dir := range []string{binDir, activeBin, projectDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFakeGo(t, activeBin, tc.activeVersion)
+	writeMockGovman(t, binDir, "valid")
+	if err := os.WriteFile(filepath.Join(projectDir, ".govman-goversion"), []byte(tc.requiredVersion+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	logPath := filepath.Join(root, "calls.log")
+	shell := &BashShell{options: &IntegrationOptions{
+		BinPath:     binDir,
+		ProjectFile: ".govman-goversion",
+		InstallDir:  installDir,
+		AutoSwitch:  true,
+	}}
+	script := `cd "` + projectDir + `"` + "\n" + strings.Join(shell.SetupCommands(binDir), "\n")
+	command := exec.Command(shellPath, "--noprofile", "--norc", "-c", script)
+	command.Env = autoSwitchTestEnv(activeBin, binDir, logPath)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("generated Bash auto-switch failed: %v\n%s", err, output)
+	}
+	assertAutoSwitchCall(t, logPath, tc.requiredVersion, tc.wantSwitch)
+}
+
+func runZshAutoSwitchPrereleaseCase(t *testing.T, shellPath string, tc autoSwitchPrereleaseCase) {
+	t.Helper()
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	installDir := filepath.Join(root, "versions")
+	activeBin := filepath.Join(installDir, "go"+tc.activeVersion, "bin")
+	projectDir := filepath.Join(root, "project")
+	for _, dir := range []string{binDir, activeBin, projectDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFakeGo(t, activeBin, tc.activeVersion)
+	writeMockGovman(t, binDir, "valid")
+	if err := os.WriteFile(filepath.Join(projectDir, ".govman-goversion"), []byte(tc.requiredVersion+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	logPath := filepath.Join(root, "calls.log")
+	shell := &ZshShell{options: &IntegrationOptions{
+		BinPath:     binDir,
+		ProjectFile: ".govman-goversion",
+		InstallDir:  installDir,
+		AutoSwitch:  true,
+	}}
+	script := `cd "` + projectDir + `"` + "\n" + strings.Join(shell.SetupCommands(binDir), "\n")
+	command := exec.Command(shellPath, "-f", "-c", script)
+	command.Env = autoSwitchTestEnv(activeBin, binDir, logPath)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("generated Zsh auto-switch failed: %v\n%s", err, output)
+	}
+	assertAutoSwitchCall(t, logPath, tc.requiredVersion, tc.wantSwitch)
+}
+
+func runFishAutoSwitchPrereleaseCase(t *testing.T, shellPath string, tc autoSwitchPrereleaseCase) {
+	t.Helper()
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	installDir := filepath.Join(root, "versions")
+	activeBin := filepath.Join(installDir, "go"+tc.activeVersion, "bin")
+	projectDir := filepath.Join(root, "project")
+	for _, dir := range []string{binDir, activeBin, projectDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFakeGo(t, activeBin, tc.activeVersion)
+	writeMockFishGovman(t, binDir)
+	if err := os.WriteFile(filepath.Join(projectDir, ".govman-goversion"), []byte(tc.requiredVersion+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	logPath := filepath.Join(root, "calls.log")
+	shell := &FishShell{options: &IntegrationOptions{
+		BinPath:     binDir,
+		ProjectFile: ".govman-goversion",
+		InstallDir:  installDir,
+		AutoSwitch:  true,
+	}}
+	script := fmt.Sprintf(`set -gx PATH "%s" "%s" /usr/bin /bin
+cd "%s"
+%s
+`, escapeFishPath(activeBin), escapeFishPath(binDir), escapeFishPath(projectDir), strings.Join(shell.SetupCommands(binDir), "\n"))
+	command := exec.Command(shellPath, "--no-config", "-c", script)
+	command.Env = autoSwitchTestEnv(activeBin, binDir, logPath)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("generated Fish auto-switch failed: %v\n%s", err, output)
+	}
+	assertAutoSwitchCall(t, logPath, tc.requiredVersion, tc.wantSwitch)
+}
+
+func autoSwitchTestEnv(activeBin, binDir, logPath string) []string {
+	path := activeBin + string(os.PathListSeparator) + binDir + string(os.PathListSeparator) + os.Getenv("PATH")
+	env := make([]string, 0, len(os.Environ())+4)
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "PATH=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env,
+		"PATH="+path,
+		"GOVMAN_TEST_LOG="+logPath,
+		"GOVMAN_TEST_TARGET="+activeBin,
+		"GOVMAN_TEST_DEFAULT="+activeBin,
+	)
+}
+
+func assertAutoSwitchCall(t *testing.T, logPath, requiredVersion string, wantSwitch bool) {
+	t.Helper()
+	data, err := os.ReadFile(logPath)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	gotSwitch := false
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.HasSuffix(line, " use "+requiredVersion) {
+			gotSwitch = true
+			break
+		}
+	}
+	if gotSwitch != wantSwitch {
+		t.Fatalf("auto-switch call for %q = %v, want %v; log=%q", requiredVersion, gotSwitch, wantSwitch, data)
+	}
+}
+
 func writeMockGovman(t *testing.T, binDir, mode string) string {
 	t.Helper()
 	path := filepath.Join(binDir, "govman")
