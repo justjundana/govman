@@ -378,7 +378,14 @@ func expandUninstallPatterns(args []string, mgr *_manager.Manager) ([]string, er
 			}
 		} else {
 			// Regular version - resolve alias if needed
-			version, err := resolveInstalledVersionFromList(arg, installedVersions)
+			requested := arg
+			if requested == "default" {
+				requested = mgr.DefaultVersion()
+				if requested == "" {
+					return nil, fmt.Errorf("no default Go version is configured")
+				}
+			}
+			version, err := resolveInstalledVersionFromList(requested, installedVersions)
 			if err != nil {
 				return nil, err
 			}

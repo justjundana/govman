@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -105,6 +106,31 @@ func TestGetAvailableVersions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGetAvailableVersionsSkipsLegacyReleaseWithoutMinorVersion(t *testing.T) {
+	ClearReleasesCache()
+	t.Cleanup(ClearReleasesCache)
+
+	server := createMockServer([]Release{
+		{Version: "go1.27.3", Stable: true},
+		{Version: "go1.26.10", Stable: true},
+		// The official include=all endpoint still lists the original Go 1.0
+		// release as "go1". It has no major.minor version and only ships
+		// bootstrap source archives, so it must not poison the whole list.
+		{Version: "go1", Stable: true},
+	}, http.StatusOK)
+	defer server.Close()
+
+	versions, err := GetAvailableVersionsWithConfig(false, server.URL, time.Minute)
+	if err != nil {
+		t.Fatalf("GetAvailableVersionsWithConfig() error = %v", err)
+	}
+
+	want := []string{"1.27.3", "1.26.10"}
+	if !reflect.DeepEqual(versions, want) {
+		t.Fatalf("GetAvailableVersionsWithConfig() = %v, want %v", versions, want)
 	}
 }
 

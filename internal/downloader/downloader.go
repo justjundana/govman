@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_config "github.com/justjundana/govman/internal/config"
@@ -33,6 +34,11 @@ const (
 	maxExtractTotalSize = 10 << 30 // 10 GB
 	maxArchiveEntries   = 100000
 	legacyTarTypeReg    = byte(0)
+
+	// Cache lock holders refresh the lock mtime every heartbeat. A lock whose
+	// mtime is older than cacheLockStaleAfter is considered abandoned.
+	cacheLockHeartbeatInterval = 30 * time.Second
+	cacheLockStaleAfter        = 5 * time.Minute
 )
 
 type Downloader struct {
@@ -494,17 +500,41 @@ func acquireCacheLock(ctx context.Context, lockPath string, maxWait time.Duratio
 				_ = os.Remove(lockPath)
 				return nil, fmt.Errorf("failed to close cache lock: %w", closeErr)
 			}
-			return func() error {
-				if err := os.Remove(lockPath); err != nil && !os.IsNotExist(err) {
-					return fmt.Errorf("failed to release cache lock: %w", err)
+
+			stopHeartbeat := make(chan struct{})
+			heartbeatStopped := make(chan struct{})
+			go func() {
+				defer close(heartbeatStopped)
+				ticker := time.NewTicker(cacheLockHeartbeatInterval)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ticker.C:
+						now := time.Now()
+						_ = os.Chtimes(lockPath, now, now)
+					case <-stopHeartbeat:
+						return
+					}
 				}
-				return nil
+			}()
+
+			var once sync.Once
+			var unlockErr error
+			return func() error {
+				once.Do(func() {
+					close(stopHeartbeat)
+					<-heartbeatStopped
+					if err := os.Remove(lockPath); err != nil && !os.IsNotExist(err) {
+						unlockErr = fmt.Errorf("failed to release cache lock: %w", err)
+					}
+				})
+				return unlockErr
 			}, nil
 		}
 		if !os.IsExist(err) {
 			return nil, fmt.Errorf("failed to create cache lock: %w", err)
 		}
-		if stat, statErr := os.Stat(lockPath); statErr == nil && time.Since(stat.ModTime()) > 2*maxWait {
+		if stat, statErr := os.Stat(lockPath); statErr == nil && time.Since(stat.ModTime()) > cacheLockStaleAfter {
 			if removeErr := os.Remove(lockPath); removeErr == nil || os.IsNotExist(removeErr) {
 				continue
 			}

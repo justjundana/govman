@@ -46,10 +46,17 @@ govman init --shell zsh
 ```
 
 **What it does:**
-- Detects or uses specified shell
+- Detects or uses specified shell **type** (not the shell version)
 - Adds integration code to shell config file
 - Sets up PATH and environment variables
 - Enables automatic version switching
+
+Tested shell versions and known gaps are documented in [Shell Compatibility](shell-compatibility.md). Existing PowerShell integrations must be regenerated after upgrading to pick up the `${projectFile}:` profile fix:
+
+```powershell
+govman init --force --shell powershell
+. $PROFILE
+```
 
 ### govman install
 
@@ -119,6 +126,8 @@ govman rm 1.21.1 1.22.0 1.23.0       # Batch removal
 
 **Safety features:**
 - Prevents removal of currently active version
+- Refuses the configured default version, even when its activation symlink is missing
+- Refuses a version selected by the project's `.govman-goversion`
 - Confirms version exists before removal
 - Automatic recalculation of disk space
 
@@ -131,7 +140,8 @@ govman use <version> [flags]
 ```
 
 **Arguments:**
-- `version`: Go version to activate (`1.25.1`, `latest`, `default`)
+- `version`: Go version to activate (`1.25.1`, `latest`, `stable`, `default`)
+- `latest` and `stable` select the newest **stable** installed version; prereleases such as `1.26rc1` require an exact version
 
 **Flags:**
 - `--default, -d`: Set as system-wide default (persistent)
@@ -152,6 +162,10 @@ govman use default                # Use system default
 - **Session-only**: Temporary, current terminal only
 - **System default**: Permanent across all new sessions
 - **Project-local**: Tied to specific directory
+
+When shell integration is active, the wrapper captures the command output and applies the PATH change itself, so the informational `eval` hint is omitted. Running the binary directly in a terminal still prints the hint.
+
+In Fish, session-only activation uses `fish_add_path -g -P -p -m`: it changes `PATH` without writing the toolchain into universal `fish_user_paths`, moves an already-present directory to the front, and works on Fish 3.2.0, where `-P` alone only changed a function-local `PATH`. Existing Fish integrations created by older releases must be regenerated with `govman init --force --shell fish`, then the shell restarted.
 
 ### govman current
 
@@ -210,6 +224,8 @@ govman list --remote --beta        # Include pre-releases
 govman list --remote --pattern "1.25*"  # Filter by pattern
 ```
 
+Unsupported legacy entries in the upstream response, such as `go1`, are skipped. Remote listing only fails when no valid release remains.
+
 **Installed versions output:**
 ```
 Installed Go Versions (3 total):
@@ -231,11 +247,12 @@ govman info <version> [flags]
 ```
 
 **Arguments:**
-- `version`: Go version to query
+- `version`: Go version to query, or `default` for the configured default version
 
 **Examples:**
 ```bash
 govman info 1.25.1
+govman info default
 ```
 
 **Output includes:**
@@ -260,6 +277,8 @@ govman prune [flags]
 - Currently active version
 - System default version
 - Project-local version (from .govman-goversion)
+
+Project-local aliases (`latest`, `stable`) and partial `major.minor` values are resolved against installed versions first, so the version auto-switch would select is the one protected from pruning.
 
 **Examples:**
 ```bash
@@ -338,6 +357,8 @@ govman refresh
 **Behavior:**
 - If `.govman-goversion` exists: switch to that version
 - If no `.govman-goversion`: switch to default version
+- Aliases (`latest`, `stable`) and partial `major.minor` values resolve against installed versions, matching `govman use`
+- When shell integration is active, the wrapper applies the PATH change and suppresses the informational eval hint
 - Equivalent to auto-switch that happens on `cd`
 
 ## Version Resolution
@@ -347,10 +368,13 @@ govman supports flexible version specifications:
 | Input      | Resolves To                    | Example       |
 |------------|--------------------------------|---------------|
 | `latest`   | Latest stable release          | 1.25.1        |
+| `stable`   | Same as `latest`               | 1.25.1        |
 | `1.25`     | Latest 1.25.x patch            | 1.25.1        |
 | `1.25.1`   | Exact version                  | 1.25.1        |
 | `1.25rc1`  | Specific pre-release           | 1.25rc1       |
 | `default`  | Configured default version     | (from config) |
+
+For installed and project-local resolution, `latest` and `stable` only match stable versions. If just prereleases are installed, these aliases do not resolve; install a stable release or pin the prerelease exactly.
 
 ## Exit Codes
 

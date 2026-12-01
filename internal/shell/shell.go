@@ -16,6 +16,13 @@ var (
 	execLookPath = exec.LookPath
 	userHomeDir  = os.UserHomeDir
 	newlineRegex = regexp.MustCompile(`\n{3,}`)
+
+	// stdoutIsTerminal reports whether stdout is attached to an interactive
+	// terminal. It is a variable so tests can simulate captured output.
+	stdoutIsTerminal = func() bool {
+		info, err := os.Stdout.Stat()
+		return err == nil && info.Mode()&os.ModeCharDevice != 0
+	}
 )
 
 const (
@@ -143,7 +150,6 @@ func escapeBashPath(path string) string {
 		`"`, `\"`,
 		`$`, `\$`,
 		"`", "\\`",
-		`!`, `\!`,
 	)
 	return replacer.Replace(path)
 }
@@ -155,7 +161,6 @@ func escapeFishPath(path string) string {
 		`\`, `\\`,
 		`"`, `\"`,
 		`$`, `\$`,
-		`'`, `\'`,
 	)
 	return replacer.Replace(path)
 }
@@ -394,12 +399,25 @@ func (s *BashShell) SetupCommands(binPath string) []string {
 		"            return",
 		"        fi",
 		"",
-		`        local current_version=$(go version 2>/dev/null | awk '{print $3}' | sed -E 's/^go//; s/([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/')`,
-		fmt.Sprintf(`        case "$(command -v go 2>/dev/null)" in "%s"/go*/bin/go|"%s"/go*/bin/go.exe) ;; *) current_version="" ;; esac`, escapedInstallDir, escapedInstallDir),
-		`        if [[ ! "$current_version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then current_version=""; fi`,
-		"        # If required_version is major.minor only, truncate current_version for comparison",
+		`        local current_version=$(go version 2>/dev/null | awk '{print $3}' | sed -E 's/^go//; s/^([0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?).*/\1/')`,
+		`        local go_bin`,
+		`        go_bin=$(command -v go 2>/dev/null)`,
+		fmt.Sprintf(`        local install_dir="%s"`, escapedInstallDir),
+		"        # Git Bash/MSYS reports POSIX paths, while the install dir may be a Windows path",
+		`        if command -v cygpath >/dev/null 2>&1; then`,
+		`            install_dir=$(cygpath -u "$install_dir" 2>/dev/null || printf '%s' "$install_dir")`,
+		`            if [[ -n "$go_bin" ]]; then`,
+		`                go_bin=$(cygpath -u "$go_bin" 2>/dev/null || printf '%s' "$go_bin")`,
+		`            fi`,
+		`        fi`,
+		`        case "$go_bin" in`,
+		`            "$install_dir"/go*/bin/go|"$install_dir"/go*/bin/go.exe) ;;`,
+		`            *) current_version="" ;;`,
+		`        esac`,
+		`        if [[ ! "$current_version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?$ ]]; then current_version=""; fi`,
+		"        # A major.minor requirement matches stable versions only; prereleases always switch",
 		`        local compare_version="$current_version"`,
-		`        if [[ "$required_version" =~ ^[0-9]+\.[0-9]+$ ]]; then compare_version="${current_version%.*}"; fi`,
+		`        if [[ "$required_version" =~ ^[0-9]+\.[0-9]+$ && "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then compare_version="${current_version%.*}"; fi`,
 		`        if [[ -z "$current_version" || "$compare_version" != "$required_version" ]]; then`,
 		`            echo "Auto-switching to Go $required_version (required by .govman-goversion)"`,
 		`            if govman --config "$config_file" use "$required_version" >/dev/null 2>&1; then`,
@@ -447,6 +465,18 @@ func (s *BashShell) SetupCommands(binPath string) []string {
 	return commands
 }
 
+// printPathHint writes direct-invocation instructions to stderr only when
+// stdout is an interactive terminal. Generated shell wrappers capture stdout
+// and apply the PATH command themselves, so the hint is redundant noise there.
+func printPathHint(lines ...string) {
+	if !stdoutIsTerminal() {
+		return
+	}
+	for _, line := range lines {
+		_, _ = fmt.Fprintln(os.Stderr, line)
+	}
+}
+
 // ExecutePathCommand outputs the PATH command for automatic execution via eval.
 func (s *BashShell) ExecutePathCommand(path string) error {
 	if err := validateBinPath(path); err != nil {
@@ -459,8 +489,10 @@ func (s *BashShell) ExecutePathCommand(path string) error {
 	fmt.Println(pathCmd)
 
 	// Instructions to stderr so they don't interfere with eval
-	_, _ = fmt.Fprintf(os.Stderr, "# To apply to current session, run:\n")
-	_, _ = fmt.Fprintf(os.Stderr, "# eval \"$(govman use <version>)\"\n")
+	printPathHint(
+		"# To apply to current session, run:",
+		`# eval "$(govman use <version>)"`,
+	)
 
 	return nil
 }
@@ -587,12 +619,25 @@ func (s *ZshShell) SetupCommands(binPath string) []string {
 		"            return",
 		"        fi",
 		"",
-		`        local current_version=$(go version 2>/dev/null | awk '{print $3}' | sed -E 's/^go//; s/([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/')`,
-		fmt.Sprintf(`        case "$(command -v go 2>/dev/null)" in "%s"/go*/bin/go|"%s"/go*/bin/go.exe) ;; *) current_version="" ;; esac`, escapedInstallDir, escapedInstallDir),
-		`        if [[ ! "$current_version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then current_version=""; fi`,
-		"        # If required_version is major.minor only, truncate current_version for comparison",
+		`        local current_version=$(go version 2>/dev/null | awk '{print $3}' | sed -E 's/^go//; s/^([0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?).*/\1/')`,
+		`        local go_bin`,
+		`        go_bin=$(command -v go 2>/dev/null)`,
+		fmt.Sprintf(`        local install_dir="%s"`, escapedInstallDir),
+		"        # Git Bash/MSYS reports POSIX paths, while the install dir may be a Windows path",
+		`        if command -v cygpath >/dev/null 2>&1; then`,
+		`            install_dir=$(cygpath -u "$install_dir" 2>/dev/null || printf '%s' "$install_dir")`,
+		`            if [[ -n "$go_bin" ]]; then`,
+		`                go_bin=$(cygpath -u "$go_bin" 2>/dev/null || printf '%s' "$go_bin")`,
+		`            fi`,
+		`        fi`,
+		`        case "$go_bin" in`,
+		`            "$install_dir"/go*/bin/go|"$install_dir"/go*/bin/go.exe) ;;`,
+		`            *) current_version="" ;;`,
+		`        esac`,
+		`        if [[ ! "$current_version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?$ ]]; then current_version=""; fi`,
+		"        # A major.minor requirement matches stable versions only; prereleases always switch",
 		`        local compare_version="$current_version"`,
-		`        if [[ "$required_version" =~ ^[0-9]+\.[0-9]+$ ]]; then compare_version="${current_version%.*}"; fi`,
+		`        if [[ "$required_version" =~ ^[0-9]+\.[0-9]+$ && "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then compare_version="${current_version%.*}"; fi`,
 		`        if [[ -z "$current_version" || "$compare_version" != "$required_version" ]]; then`,
 		`            echo "Auto-switching to Go $required_version (required by .govman-goversion)"`,
 		`            if govman --config "$config_file" use "$required_version" >/dev/null 2>&1; then`,
@@ -637,8 +682,10 @@ func (s *ZshShell) ExecutePathCommand(path string) error {
 	pathCmd := s.PathCommand(path)
 	fmt.Println(pathCmd)
 
-	_, _ = fmt.Fprintf(os.Stderr, "# To apply to current session, run:\n")
-	_, _ = fmt.Fprintf(os.Stderr, "# eval \"$(govman use <version>)\"\n")
+	printPathHint(
+		"# To apply to current session, run:",
+		`# eval "$(govman use <version>)"`,
+	)
 
 	return nil
 }
@@ -668,9 +715,15 @@ func (s *FishShell) ConfigFile() string {
 }
 
 // PathCommand returns a Fish-compatible command to prepend binPath to PATH.
+// The -g and -P flags prevent fish_add_path from storing the path in the
+// universal fish_user_paths variable, keeping "govman use" session-scoped.
+// Fish 3.2.0 needs -g as well: -P alone sets a function-local PATH there, so
+// the selected toolchain would never reach the caller. The -m flag moves an
+// already-present directory to the front instead of leaving it in place,
+// which is required when older releases added version paths globally.
 func (s *FishShell) PathCommand(path string) string {
 	escapedPath := escapeFishPath(path)
-	return fmt.Sprintf(`fish_add_path -p "%s"`, escapedPath)
+	return fmt.Sprintf(`fish_add_path -g -P -p -m "%s"`, escapedPath)
 }
 
 // SetupCommands returns the Fish configuration lines to integrate govman.
@@ -687,7 +740,7 @@ func (s *FishShell) SetupCommands(binPath string) []string {
 
 	commands := []string{
 		"# GOVMAN - Go Version Manager",
-		fmt.Sprintf(`fish_add_path -p "%s"`, escapedPath),
+		fmt.Sprintf(`fish_add_path -g -P -p -m "%s"`, escapedPath),
 		"set -gx GOTOOLCHAIN local",
 		"",
 		"# Ensure GOBIN and GOPATH/bin are available",
@@ -717,9 +770,9 @@ func (s *FishShell) SetupCommands(binPath string) []string {
 		"            end",
 		"            return $exit_code",
 		"        end",
-		`        set -l path_lines (string match -r '^fish_add_path -p "[^"]+"$' -- $output)`,
+		`        set -l path_lines (string match -r '^fish_add_path(?: -g)?(?: -P)? -p(?: -m)? "[^"]+"$' -- $output)`,
 		`        if test (count $path_lines) -ne 1`,
-		`            echo "govman returned success without one valid PATH command" >&2`,
+		`            echo "govman returned success without one valid PATH command; run 'govman init --force --shell fish' and restart Fish" >&2`,
 		`            return 1`,
 		`        end`,
 		`        eval $path_lines[1]`,
@@ -768,12 +821,12 @@ func (s *FishShell) SetupCommands(binPath string) []string {
 		"            return",
 		"        end",
 		"",
-		"        set current_version (go version 2>/dev/null | awk '{print $3}' | sed -E 's/^go//; s/([0-9]+\\.[0-9]+(\\.[0-9]+)?).*/\\1/')",
+		"        set current_version (go version 2>/dev/null | awk '{print $3}' | sed -E 's/^go//; s/^([0-9]+\\.[0-9]+(\\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?).*/\\1/')",
 		fmt.Sprintf(`        if not string match -q "%s/go*/bin/go*" -- (command -v go 2>/dev/null); set current_version ""; end`, escapedInstallDir),
-		`        if not string match -qr '^[0-9]+\.[0-9]+(\.[0-9]+)?$' -- "$current_version"; set current_version ""; end`,
-		"        # If required_version is major.minor only, truncate current_version for comparison",
+		`        if not string match -qr '^[0-9]+\.[0-9]+(\.[0-9]+)?(-?(rc|beta|alpha)[0-9]*)?$' -- "$current_version"; set current_version ""; end`,
+		"        # A major.minor requirement matches stable versions only; prereleases always switch",
 		`        set compare_version $current_version`,
-		`        if not string match -q '*.*.*' -- "$required_version"; set compare_version (string replace -r '(\d+\.\d+).*' '$1' -- $current_version); end`,
+		`        if string match -qr '^[0-9]+\.[0-9]+$' -- "$required_version"; and string match -qr '^[0-9]+\.[0-9]+\.[0-9]+$' -- "$current_version"; set compare_version (string replace -r '^(\d+\.\d+).*' '$1' -- $current_version); end`,
 		`        if test -z "$current_version"; or test "$compare_version" != "$required_version"`,
 		"            echo \"Auto-switching to Go $required_version (required by .govman-goversion)\"",
 		`            govman --config "$config_file" use "$required_version" >/dev/null 2>&1; or begin`,
@@ -815,8 +868,10 @@ func (s *FishShell) ExecutePathCommand(path string) error {
 	pathCmd := s.PathCommand(path)
 	fmt.Println(pathCmd)
 
-	_, _ = fmt.Fprintf(os.Stderr, "# To apply to current session, run:\n")
-	_, _ = fmt.Fprintf(os.Stderr, "# eval (govman use <version>)\n")
+	printPathHint(
+		"# To apply to current session, run:",
+		"# eval (govman use <version>)",
+	)
 
 	return nil
 }
@@ -943,7 +998,7 @@ func (s *PowerShell) SetupCommands(binPath string) []string {
 		"            try {",
 		"                $goVersionOutput = go version 2>$null",
 		"                if ($LASTEXITCODE -eq 0 -and $goVersionOutput) {",
-		"                    if ($goVersionOutput -match 'go version go(\\d+\\.\\d+(?:\\.\\d+)?)') {",
+		"                    if ($goVersionOutput -match 'go version go(\\d+\\.\\d+(?:\\.\\d+)?(?:-?(?:rc|beta|alpha)\\d*)?)') {",
 		"                        $currentVersion = $matches[1]",
 		"                    }",
 		fmt.Sprintf(`                    $activeGo = (Get-Command go -ErrorAction SilentlyContinue).Source; if (-not $activeGo.StartsWith("%s", [StringComparison]::OrdinalIgnoreCase)) { $currentVersion = $null }`, escapedInstallDir),
@@ -962,9 +1017,9 @@ func (s *PowerShell) SetupCommands(binPath string) []string {
 		"                return",
 		"            }",
 		"",
-		"            # If requiredVersion is major.minor only, truncate currentVersion for comparison",
+		"            # A major.minor requirement matches stable versions only; prereleases always switch",
 		"            $compareVersion = $currentVersion",
-		"            if ($requiredVersion -notmatch '^\\d+\\.\\d+\\.\\d+') { $compareVersion = ($currentVersion -replace '^(\\d+\\.\\d+).*', '$1') }",
+		"            if ($requiredVersion -match '^\\d+\\.\\d+$' -and $currentVersion -match '^\\d+\\.\\d+\\.\\d+$') { $compareVersion = ($currentVersion -replace '^(\\d+\\.\\d+).*', '$1') }",
 		"            if ($compareVersion -ne $requiredVersion) {",
 		"                Write-Host \"Auto-switching to Go $requiredVersion (required by .govman-goversion)\" -ForegroundColor Yellow",
 		"                govman --config $configFile use $requiredVersion *>$null",
@@ -978,7 +1033,7 @@ func (s *PowerShell) SetupCommands(binPath string) []string {
 		"                $Global:GovmanProjectActive = $true",
 		"            }",
 		"        } elseif ($requiredVersion) {",
-		"            Write-Warning \"Invalid version format in $projectFile: $requiredVersion\"",
+		"            Write-Warning \"Invalid version format in ${projectFile}: $requiredVersion\"",
 		"        }",
 		"    } elseif ($Global:GovmanProjectActive) {",
 		"        govman --config $configFile use default *>$null",
@@ -1029,8 +1084,10 @@ func (s *PowerShell) ExecutePathCommand(path string) error {
 	pathCmd := s.PathCommand(path)
 	fmt.Println(pathCmd)
 
-	_, _ = fmt.Fprintf(os.Stderr, "# To apply to current session, run:\n")
-	_, _ = fmt.Fprintf(os.Stderr, "# govman use <version> | Invoke-Expression\n")
+	printPathHint(
+		"# To apply to current session, run:",
+		"# govman use <version> | Invoke-Expression",
+	)
 
 	return nil
 }
@@ -1102,8 +1159,10 @@ func (s *CmdShell) ExecutePathCommand(path string) error {
 	pathCmd := s.PathCommand(path)
 	fmt.Println(pathCmd)
 
-	fmt.Fprintln(os.Stderr, "REM To apply to current session, copy and run:")
-	_, _ = fmt.Fprintf(os.Stderr, "REM %s\n", pathCmd)
+	printPathHint(
+		"REM To apply to current session, copy and run:",
+		"REM "+pathCmd,
+	)
 
 	return nil
 }

@@ -8,7 +8,9 @@
 | macOS | amd64, arm64 |
 | Windows | amd64, arm64, 386 |
 
-The build and release pipeline compiles these seven targets. Support is validated by CI runners for current Linux, macOS, and Windows images; no minimum kernel or historical operating-system version is promised.
+The build and release pipeline compiles these seven targets. CI runners validate the current Linux, macOS, and Windows images; older kernel and historical operating-system versions are not part of the tested matrix.
+
+Release binaries are built with Go 1.26.x. That runtime requires Windows 10 / Windows Server 2016 or newer and macOS 12 Monterey or newer, so older operating-system releases cannot run the shipped binary even when the shell itself is otherwise supported.
 
 ## Runtime
 
@@ -53,6 +55,16 @@ Standard `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables are s
 | Fish | Yes | Yes |
 | PowerShell | Yes | Yes |
 | Command Prompt | Yes | No |
+
+Tested shell floors:
+
+- Bash 3.2 or newer;
+- Zsh 5.x (5.9.2 is the only runtime-verified release);
+- Fish 3.2 or newer, required for `fish_add_path -g -P -p -m`;
+- PowerShell 5.1 or newer on Windows, supported with caveats;
+- Command Prompt on Windows 10 / Windows Server 2016 or newer.
+
+See [Shell Compatibility](shell-compatibility.md) for the full matrix, evidence, and known gaps.
 
 The project file is read from the current directory. Shell integration must be initialized and loaded for a child govman process to update its parent shell environment.
 

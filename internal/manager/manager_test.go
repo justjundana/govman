@@ -590,6 +590,25 @@ func TestManager_CurrentGlobal(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "install directory contains version-like path segment",
+			setup: func(c *_config.Config) {
+				// A parent directory may legitimately look like a Go version
+				// (for example "go1.2-cache"). Only the final version/bin/go
+				// component should be used for version extraction.
+				c.InstallDir = filepath.Join(filepath.Dir(c.InstallDir), "go1.2-cache", "versions")
+				version := "1.20.0"
+				versionDir := c.GetVersionDir(version)
+				binDir := filepath.Join(versionDir, "bin")
+				os.MkdirAll(binDir, 0755)
+
+				goPath := filepath.Join(binDir, goExeName())
+				os.WriteFile(goPath, []byte("#!/bin/sh\necho 'go version go"+version+" test/test'\n"), 0755)
+				os.Symlink(goPath, currentSymlinkPath(c))
+			},
+			want:    "1.20.0",
+			wantErr: false,
+		},
+		{
 			name: "no symlink and no default version",
 			setup: func(c *_config.Config) {
 				// Ensure no symlink exists
@@ -1150,6 +1169,55 @@ func TestManager_getLocalVersion(t *testing.T) {
 			want:    "",
 			wantErr: false,
 		},
+		{
+			name: "local latest alias resolves to newest installed version",
+			setup: func(c *_config.Config) {
+				createInstalledVersion(t, c, "1.19.0")
+				createInstalledVersion(t, c, "1.20.0")
+				os.WriteFile(c.AutoSwitch.ProjectFile, []byte("latest\n"), 0644)
+			},
+			want:    "1.20.0",
+			wantErr: false,
+		},
+		{
+			name: "local stable alias resolves to newest installed version",
+			setup: func(c *_config.Config) {
+				createInstalledVersion(t, c, "1.19.0")
+				createInstalledVersion(t, c, "1.20.0")
+				os.WriteFile(c.AutoSwitch.ProjectFile, []byte("stable\n"), 0644)
+			},
+			want:    "1.20.0",
+			wantErr: false,
+		},
+		{
+			name: "local latest alias skips prerelease",
+			setup: func(c *_config.Config) {
+				createInstalledVersion(t, c, "1.26.1")
+				createInstalledVersion(t, c, "1.27rc1")
+				os.WriteFile(c.AutoSwitch.ProjectFile, []byte("latest\n"), 0644)
+			},
+			want:    "1.26.1",
+			wantErr: false,
+		},
+		{
+			name: "local stable alias skips prerelease",
+			setup: func(c *_config.Config) {
+				createInstalledVersion(t, c, "1.26.1")
+				createInstalledVersion(t, c, "1.27rc1")
+				os.WriteFile(c.AutoSwitch.ProjectFile, []byte("stable\n"), 0644)
+			},
+			want:    "1.26.1",
+			wantErr: false,
+		},
+		{
+			name: "local stable alias with only prerelease installed resolves nothing",
+			setup: func(c *_config.Config) {
+				createInstalledVersion(t, c, "1.27rc1")
+				os.WriteFile(c.AutoSwitch.ProjectFile, []byte("stable\n"), 0644)
+			},
+			want:    "",
+			wantErr: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -1459,7 +1527,8 @@ func TestManagerResolveVersionFromReleaseAPI(t *testing.T) {
 		_, _ = fmt.Fprint(writer, `[
             {"version":"go1.27rc1","stable":false,"files":[]},
             {"version":"go1.26.1","stable":true,"files":[]},
-            {"version":"go1.25.4","stable":true,"files":[]}
+            {"version":"go1.25.4","stable":true,"files":[]},
+            {"version":"go1","stable":true,"files":[]}
         ]`)
 	}))
 	defer server.Close()
@@ -1477,6 +1546,7 @@ func TestManagerResolveVersionFromReleaseAPI(t *testing.T) {
 		{requested: "latest", want: "1.26.1"},
 		{requested: "stable", want: "1.26.1"},
 		{requested: "1.25", want: "1.25.4"},
+		{requested: "1.27rc1", want: "1.27rc1"},
 		{requested: "1.24", wantError: true},
 	} {
 		got, err := manager.ResolveVersion(test.requested)

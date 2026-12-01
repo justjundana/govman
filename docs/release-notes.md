@@ -12,6 +12,39 @@ govman follows Semantic Versioning (SemVer):
 
 ## Latest Release
 
+### v1.3.6
+
+**Release Date:** December 1, 2026
+
+v1.3.6 is a bug-fix and shell-integration patch focused on release lookup robustness, version resolution, and generated shell integrations.
+
+**Release Lookup and Version Resolution:**
+- Remote release lookups skip unsupported legacy entries such as `go1`; an all-invalid response still reports an error.
+- Active-version detection only accepts a final `go<version>/bin/go` (or `.exe`) component, so parent directories such as `go1.2-cache` cannot be mistaken for the managed toolchain.
+- Prerelease pins such as `1.27rc1` are exact versions and are no longer treated as partial `major.minor` requests.
+- Project-local aliases (`latest`, `stable`) and partial `major.minor` values resolve against installed versions consistently for auto-switch, `refresh`, `prune`, and uninstall protection.
+- `latest` and `stable` resolve only to stable installed versions. If only prereleases are installed, CLI commands report an error and project-local resolution finds no match instead of selecting a prerelease.
+- `govman info default` and `govman uninstall default` resolve the configured default version. Uninstall also refuses the configured default when its activation symlink is missing.
+
+**Shell Integration:**
+- Fish `govman use` now keeps activation session-scoped (`fish_add_path -g -P`) and moves an already-present toolchain directory to the front (`-m`), so stale Go version paths cannot shadow the selected one. The explicit `-g` is required on Fish 3.2.0, where `-P` alone only changed a function-local `PATH`.
+- The Fish startup block also moves `~/.govman/bin` to the front without writing version directories into universal `fish_user_paths`.
+- Existing Fish integrations must be regenerated with `govman init --force --shell fish` and Fish restarted. Fish 3.2 or newer is required for `fish_add_path -g -P -p -m`.
+- The generated PowerShell profile now escapes `${projectFile}:`. The previous `$projectFile:` form was parsed as a drive-qualified variable and prevented the entire profile from loading. Existing PowerShell integrations must be regenerated with `govman init --force --shell powershell` and reloaded with `. $PROFILE`.
+- `govman use` and `govman refresh` suppress the informational eval hint when output is captured by the generated shell wrapper. Direct terminal invocation still shows the hint as a fallback.
+- Generated Bash, Zsh, Fish, and PowerShell auto-switch functions now preserve and compare `rc`, `beta`, and `alpha` suffixes exactly. A matching prerelease pin no longer causes a redundant switch, and a partial `major.minor` requirement switches away from an active prerelease instead of treating it as stable. Existing integrations must be regenerated with `govman init --force --shell <shell>`.
+- Generated Bash and Zsh auto-switch hooks normalize Git Bash/MSYS paths before comparing the active toolchain. On Windows, `command -v go` returns `/c/...` while the install root may be stored as `C:\...`, so the hook previously treated the active version as unknown and ran a redundant `govman use`. Regenerate existing integrations with `govman init --force --shell <shell>`.
+- Bash, Zsh, and Fish PATH escaping preserves `!` and `'` instead of inserting a literal backslash, so installation paths containing those characters produce valid shell commands.
+
+**Downloads and Installation:**
+- Abandoned download cache locks are reclaimed through a heartbeat mechanism instead of blocking later downloads until the process timeout expires.
+- The PowerShell installer creates the Command Prompt `govman.cmd` wrapper before configuring PowerShell integration.
+- The installer validates an existing binary with `--version`. Stale profile markers and invalid binaries are repaired by a normal install instead of cancelling, while a working installation remains a successful no-op.
+
+**Security and Builds:**
+- Release, container, and analysis builds use Go 1.26.x instead of the end-of-life Go 1.25 line. The container base is `golang:1.26.11-alpine3.24`, which includes the `net/http` fix for GO-2026-6859. The module still builds with Go 1.25 for compatibility.
+- Updated `golang.org/x/text` to v0.41.0 to address GO-2026-6629 in `x/text/secure/precis`.
+
 ### v1.3.5
 
 **Release Date:** September 1, 2026

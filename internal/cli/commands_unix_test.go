@@ -272,6 +272,132 @@ func TestCLIUninstallAndPruneCommands(t *testing.T) {
 	}
 }
 
+func TestCLIPruneProtectsLocalAlias(t *testing.T) {
+	config, _ := setupCLICommandTest(t)
+	createCLIInstalledVersion(t, config, "1.25.4", time.Now())
+	createCLIInstalledVersion(t, config, "1.24.3", time.Now())
+
+	if err := os.WriteFile(config.AutoSwitch.ProjectFile, []byte("latest\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeStandaloneCommand(newPruneCmd(), "--yes"); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(config.InstallDir, "go1.25.4")); err != nil {
+		t.Fatalf("prune removed the version selected by the local latest alias: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(config.InstallDir, "go1.24.3")); !os.IsNotExist(err) {
+		t.Fatalf("prune left unused version: %v", err)
+	}
+}
+
+func TestCLIRefreshResolvesLocalAliasWithoutNetwork(t *testing.T) {
+	config, _ := setupCLICommandTest(t)
+	createCLIInstalledVersion(t, config, "1.25.4", time.Now())
+	config.GoReleases.APIURL = "http://127.0.0.1:1"
+
+	if err := os.WriteFile(config.AutoSwitch.ProjectFile, []byte("latest\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeStandaloneCommand(newRefreshCmd()); err != nil {
+		t.Fatalf("refresh with a local latest alias should use installed versions: %v", err)
+	}
+}
+
+func TestCLIStableAliasSkipsPrerelease(t *testing.T) {
+	config, output := setupCLICommandTest(t)
+	createCLIInstalledVersion(t, config, "1.27rc1", time.Now())
+	createCLIInstalledVersion(t, config, "1.26.1", time.Now())
+
+	if err := executeStandaloneCommand(newUseCmd(), "stable"); err != nil {
+		t.Fatalf("use stable: %v", err)
+	}
+	if !strings.Contains(output.String(), "Go 1.26.1") || strings.Contains(output.String(), "1.27rc1") {
+		t.Fatalf("use stable selected the wrong version: %q", output.String())
+	}
+
+	output.Reset()
+	if err := executeStandaloneCommand(newInfoCmd(), "stable"); err != nil {
+		t.Fatalf("info stable: %v", err)
+	}
+	if !strings.Contains(output.String(), "Go 1.26.1") || strings.Contains(output.String(), "1.27rc1") {
+		t.Fatalf("info stable selected the wrong version: %q", output.String())
+	}
+
+	output.Reset()
+	if err := os.WriteFile(config.AutoSwitch.ProjectFile, []byte("stable\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeStandaloneCommand(newRefreshCmd()); err != nil {
+		t.Fatalf("refresh stable: %v", err)
+	}
+	if !strings.Contains(output.String(), "Go 1.26.1") || strings.Contains(output.String(), "1.27rc1") {
+		t.Fatalf("refresh stable selected the wrong version: %q", output.String())
+	}
+
+	output.Reset()
+	if err := executeStandaloneCommand(newPruneCmd(), "--yes"); err != nil {
+		t.Fatalf("prune with a stable local alias: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(config.InstallDir, "go1.26.1")); err != nil {
+		t.Fatalf("prune removed the stable version selected by the local alias: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(config.InstallDir, "go1.27rc1")); !os.IsNotExist(err) {
+		t.Fatalf("prune kept the prerelease instead of pruning it: %v", err)
+	}
+}
+
+func TestCLIUninstallStableAliasRemovesStableVersion(t *testing.T) {
+	config, _ := setupCLICommandTest(t)
+	createCLIInstalledVersion(t, config, "1.27rc1", time.Now())
+	createCLIInstalledVersion(t, config, "1.26.1", time.Now())
+
+	if err := executeStandaloneCommand(newUninstallCmd(), "stable", "--yes"); err != nil {
+		t.Fatalf("uninstall stable: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(config.InstallDir, "go1.26.1")); !os.IsNotExist(err) {
+		t.Fatalf("uninstall stable left the stable version installed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(config.InstallDir, "go1.27rc1")); err != nil {
+		t.Fatalf("uninstall stable removed the prerelease: %v", err)
+	}
+}
+
+func TestCLIInfoResolvesDefaultAlias(t *testing.T) {
+	config, output := setupCLICommandTest(t)
+	goBinary := createCLIInstalledVersion(t, config, "1.25.4", time.Now())
+	t.Setenv("PATH", filepath.Dir(goBinary))
+	config.DefaultVersion = "1.25.4"
+
+	if err := executeStandaloneCommand(newInfoCmd(), "default"); err != nil {
+		t.Fatalf("info default: %v", err)
+	}
+	if !strings.Contains(output.String(), "Go 1.25.4") {
+		t.Fatalf("info default did not resolve the configured default: %q", output.String())
+	}
+
+	output.Reset()
+	config.DefaultVersion = ""
+	if err := executeStandaloneCommand(newInfoCmd(), "default"); err == nil {
+		t.Fatal("info default succeeded without a configured default version")
+	}
+}
+
+func TestCLIUninstallDefaultAliasRefusesDefaultVersion(t *testing.T) {
+	config, _ := setupCLICommandTest(t)
+	createCLIInstalledVersion(t, config, "1.26.1", time.Now())
+	config.DefaultVersion = "1.26.1"
+
+	err := executeStandaloneCommand(newUninstallCmd(), "default", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "cannot uninstall default version") {
+		t.Fatalf("uninstall default error = %v, want the default-version refusal", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(config.InstallDir, "go1.26.1")); statErr != nil {
+		t.Fatalf("uninstall default removed the configured default version: %v", statErr)
+	}
+}
+
 func TestCLIInstallExpansionAndFailurePaths(t *testing.T) {
 	config, _ := setupCLICommandTest(t)
 	server := releaseServer(t, `[

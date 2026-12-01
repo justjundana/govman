@@ -2,11 +2,21 @@ package util
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
 	_golang "github.com/justjundana/govman/internal/golang"
 )
+
+var partialVersionRegex = regexp.MustCompile(`^\d+\.\d+$`)
+
+// IsPartialVersion reports whether version is a bare major.minor request such
+// as "1.25". Prerelease versions such as "1.25rc1" are concrete pins and must
+// not be expanded to a patch release.
+func IsPartialVersion(version string) bool {
+	return partialVersionRegex.MatchString(version)
+}
 
 // ExtractMajorMinor extracts the major.minor version from a version string.
 // Examples:
@@ -19,6 +29,38 @@ func ExtractMajorMinor(version string) string {
 		return parts[0] + "." + parts[1]
 	}
 	return version
+}
+
+// IsPrereleaseVersion reports whether a version carries a prerelease tag.
+// The managed version format only uses rc, beta, and alpha suffixes.
+func IsPrereleaseVersion(version string) bool {
+	return strings.Contains(version, "rc") ||
+		strings.Contains(version, "beta") ||
+		strings.Contains(version, "alpha")
+}
+
+// LatestStableVersion returns the highest stable version from versions.
+// It reports false when versions contains no stable release, so aliases such
+// as "latest" and "stable" never resolve to a prerelease.
+func LatestStableVersion(versions []string) (string, bool) {
+	var best string
+	for _, version := range versions {
+		if IsPrereleaseVersion(version) {
+			continue
+		}
+		if best == "" {
+			best = version
+			continue
+		}
+		comparison, err := _golang.CompareVersions(version, best)
+		if err != nil {
+			continue
+		}
+		if comparison > 0 {
+			best = version
+		}
+	}
+	return best, best != ""
 }
 
 // FindBestMatchingVersion finds the best matching installed version for a requested version.
@@ -54,7 +96,7 @@ func FindBestMatchingVersion(requestedVersion string, installedVersions []string
 
 	// Only major.minor requests are flexible. Full stable and prerelease
 	// versions are reproducibility pins and must match exactly.
-	if strings.Count(requestedVersion, ".") != 1 || strings.ContainsAny(requestedVersion, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") {
+	if !IsPartialVersion(requestedVersion) {
 		return "", fmt.Errorf("exact version %s is not installed", requestedVersion)
 	}
 

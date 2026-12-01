@@ -69,6 +69,8 @@ PowerShell users reload `$PROFILE`. Command Prompt users open a new prompt so us
 
 Detecting an already installed valid binary is a successful no-op. Use `govman selfupdate` for an in-place verified update, or uninstall before intentionally reinstalling from scratch.
 
+The installer treats an installation as working only when the existing binary actually runs `--version` and `govman` is runnable from `PATH`. Leftover profile markers or an invalid binary no longer block installation: the installer warns, refreshes the shell integration, and replaces the binary. This repairs interrupted or partially removed installations without requiring a manual uninstall first.
+
 ## Manual binary installation
 
 If an installer cannot be used, download the exact asset and `checksums.txt` from the same GitHub release, verify its SHA-256 entry, run the downloaded binary with `--version`, and place it in the platform bin directory. Do not install a binary from an unmatched release or bypass a checksum failure.

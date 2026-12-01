@@ -108,6 +108,25 @@ func TestInstalledVersionResolutionIsExactAndConsistent(t *testing.T) {
 	}
 }
 
+func TestInstalledAliasesSkipPrereleases(t *testing.T) {
+	installed := []string{"1.27rc1", "1.26.1"}
+	for _, alias := range []string{"latest", "stable"} {
+		resolved, err := resolveInstalledVersionFromList(alias, installed)
+		if err != nil {
+			t.Fatalf("resolve %s: %v", alias, err)
+		}
+		if resolved != "1.26.1" {
+			t.Fatalf("resolve %s = %s, want 1.26.1", alias, resolved)
+		}
+	}
+
+	for _, alias := range []string{"latest", "stable"} {
+		if _, err := resolveInstalledVersionFromList(alias, []string{"1.27rc1"}); err == nil {
+			t.Fatalf("resolve %s accepted a prerelease-only installation", alias)
+		}
+	}
+}
+
 func TestRefreshPropagatesProjectFileReadError(t *testing.T) {
 	directory := t.TempDir()
 	originalConfig := cfg

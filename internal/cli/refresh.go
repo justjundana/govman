@@ -9,6 +9,7 @@ import (
 
 	_logger "github.com/justjundana/govman/internal/logger"
 	_manager "github.com/justjundana/govman/internal/manager"
+	_util "github.com/justjundana/govman/internal/util"
 )
 
 // newRefreshCmd creates the 'refresh' Cobra command to re-evaluate the current directory for a .govman-goversion file.
@@ -57,19 +58,14 @@ Behavior:
 
 				_logger.Info("Found local version file: %s", filename)
 
-				// Resolve aliases (latest/stable) to concrete version
-				if version == "latest" || version == "stable" {
-					resolvedVersion, err := mgr.ResolveVersion(version)
-					if err != nil {
-						return withHelp(fmt.Errorf("failed to resolve version %s: %w", version, err), "Check your internet connection or specify an exact installed version.")
-					}
-					_logger.Verbose("Resolved alias %s to %s", version, resolvedVersion)
-					version = resolvedVersion
-				} else if strings.Count(version, ".") == 1 {
+				// Resolve aliases and partial versions against installed
+				// versions first, matching "govman use" and auto-switch.
+				if version == "latest" || version == "stable" || _util.IsPartialVersion(version) {
 					resolvedVersion, err := resolveInstalledVersion(mgr, version)
 					if err != nil {
-						return err
+						return withHelp(fmt.Errorf("failed to resolve version %s: %w", version, err), "Install a matching Go version first or specify an exact installed version.")
 					}
+					_logger.Verbose("Resolved %s to installed version %s", version, resolvedVersion)
 					version = resolvedVersion
 				}
 

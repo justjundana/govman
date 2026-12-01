@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"strings"
 
 	cobra "github.com/spf13/cobra"
 
@@ -31,7 +30,10 @@ func resolveAlias(mgr *_manager.Manager, version string) (string, error) {
 		return "", fmt.Errorf("failed to list installed versions: %w", err)
 	}
 	if len(installedVersions) > 0 {
-		resolved := installedVersions[0] // installed versions are sorted in descending order
+		resolved, ok := _util.LatestStableVersion(installedVersions)
+		if !ok {
+			return "", fmt.Errorf("no stable Go version is installed")
+		}
 		_logger.Verbose("Resolved alias to installed version %s", resolved)
 		return resolved, nil
 	}
@@ -61,7 +63,7 @@ func resolveFullVersion(version string) string {
 // resolveVersionForUse resolves a version argument to a concrete installed version.
 func resolveVersionForUse(mgr *_manager.Manager, version string) (string, error) {
 	isAlias := version == "latest" || version == "stable"
-	isPartialVersion := strings.Count(version, ".") == 1
+	isPartialVersion := _util.IsPartialVersion(version)
 
 	var err error
 	if isAlias {
@@ -80,6 +82,13 @@ func resolveVersionForUse(mgr *_manager.Manager, version string) (string, error)
 // resolveInstalledVersion resolves aliases and partial versions only against
 // installed versions. Full versions remain exact.
 func resolveInstalledVersion(mgr *_manager.Manager, requested string) (string, error) {
+	if requested == "default" {
+		requested = mgr.DefaultVersion()
+		if requested == "" {
+			return "", fmt.Errorf("no default Go version is configured")
+		}
+	}
+
 	installed, err := mgr.ListInstalled()
 	if err != nil {
 		return "", fmt.Errorf("failed to list installed versions: %w", err)
@@ -92,10 +101,14 @@ func resolveInstalledVersionFromList(requested string, installed []string) (stri
 		if len(installed) == 0 {
 			return "", fmt.Errorf("cannot resolve %s: no Go versions are installed", requested)
 		}
-		_logger.Verbose("Resolved %s to installed version %s", requested, installed[0])
-		return installed[0], nil
+		resolved, ok := _util.LatestStableVersion(installed)
+		if !ok {
+			return "", fmt.Errorf("cannot resolve %s: no stable Go version is installed", requested)
+		}
+		_logger.Verbose("Resolved %s to installed version %s", requested, resolved)
+		return resolved, nil
 	}
-	if strings.Count(requested, ".") == 1 {
+	if _util.IsPartialVersion(requested) {
 		matched, err := _util.FindBestMatchingVersion(requested, installed)
 		if err != nil {
 			return "", fmt.Errorf("no installed version matches %s: %w", requested, err)
