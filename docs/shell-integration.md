@@ -1,6 +1,6 @@
 # Shell Integration
 
-govman provides intelligent shell integration for automatic Go version management.
+govman provides intelligent shell integration for automatic Go version management. For the tested shell-version matrix, status labels, and known gaps, see [Shell Compatibility](shell-compatibility.md).
 
 ## Features
 
@@ -22,6 +22,8 @@ govman provides intelligent shell integration for automatic Go version managemen
 | Fish       | Linux/macOS | ✅           | ✅       | Native events    |
 | PowerShell | Windows     | ✅           | ✅       | Set-Location hook|
 | Cmd        | Windows     | ❌           | Partial | Not supported    |
+
+Tested floors: Bash 3.2+, Zsh 5.x, Fish 3.2+, PowerShell 5.1+ with caveats, and Command Prompt on Windows 10 / Server 2016+. See [Shell Compatibility](shell-compatibility.md) for the evidence and unsupported combinations.
 
 ## Setup
 
@@ -62,7 +64,7 @@ govman modifies these files based on your shell:
 - **Bash**: `~/.bashrc`, `~/.bash_profile`, or `~/.profile`
 - **Zsh**: `~/.zshrc`
 - **Fish**: `~/.config/fish/config.fish`
-- **PowerShell**: `$PROFILE` (`Microsoft.PowerShell_profile.ps1`)
+- **PowerShell**: `Microsoft.PowerShell_profile.ps1` under `Documents\PowerShell` for PowerShell 7, or under `Documents\WindowsPowerShell` for Windows PowerShell 5.1. `$PROFILE` is the authoritative path; see [Shell Compatibility](shell-compatibility.md) for the profile-selection caveat.
 - **Cmd**: Creates wrapper batch file (limited functionality)
 
 
@@ -96,7 +98,7 @@ All shell integration code includes strict validation before executing commands:
 
 - **Bash/Zsh**: Uses `printf` instead of `echo` and validates export commands against regex pattern `^export PATH="[^"]*"$` before `eval`
 - **PowerShell**: Validates PATH commands match `^\$env:PATH\s*=\s*"[^"]+"\s*\+\s*\$env:PATH$` before `Invoke-Expression`
-- **Fish**: Improved pattern matching for `fish_add_path` commands
+- **Fish**: Validates the exact `fish_add_path` form, accepting both legacy and current generated commands
 
 ### Robust YAML Parsing
 
@@ -260,13 +262,15 @@ fi
 
 ```fish
 # GOVMAN - Go Version Manager
-fish_add_path -p "$HOME/.govman/bin"
+# -P keeps the entry out of universal fish_user_paths; -m moves an existing
+# entry to the front so stale Go version paths cannot win.
+fish_add_path -g -P -p -m "$HOME/.govman/bin"
 set -gx GOTOOLCHAIN local
 
 # Ensure GOBIN and GOPATH/bin are available
-if test -n "$GOBIN"; and test -d "$GOBIN"; fish_add_path -p "$GOBIN"; end
-if type -q go; set -l gopath (go env GOPATH 2>/dev/null); if test -n "$gopath"; and test -d "$gopath/bin"; fish_add_path -p "$gopath/bin"; end; end
-set -l homegobin "$HOME/go/bin"; if test -d "$homegobin"; fish_add_path -p "$homegobin"; end
+if test -n "$GOBIN"; and test -d "$GOBIN"; fish_add_path -a "$GOBIN"; end
+if type -q go; set -l gopath (go env GOPATH 2>/dev/null); if test -n "$gopath"; and test -d "$gopath/bin"; fish_add_path -a "$gopath/bin"; end; end
+set -l homegobin "$HOME/go/bin"; if test -d "$homegobin"; fish_add_path -a "$homegobin"; end
 
 # Wrapper function for automatic PATH execution
 function govman
@@ -276,7 +280,7 @@ function govman
         set exit_code $status
         if test $exit_code -eq 0
             for line in $output
-                if string match -qr '^fish_add_path' -- $line
+                if string match -qr '^fish_add_path(?: -g)?(?: -P)? -p(?: -m)? "[^"]+"$' -- $line
                     eval $line
                     echo "✓ Go version switched successfully"
                     return 0
@@ -306,6 +310,19 @@ end
 govman_auto_switch
 # END GOVMAN
 ```
+
+> **Fish 3.2 or newer is required** for `fish_add_path -g -P -m`. Activation is
+> session-scoped: `govman use` changes `PATH` but does not write the selected
+> toolchain into universal `fish_user_paths`. Because `-m` moves an existing
+> directory to the front, a version path left in `PATH` or `fish_user_paths`
+> by an older release can no longer shadow the selected one.
+>
+> Existing Fish integrations must be regenerated after upgrading:
+>
+> ```fish
+> govman init --force --shell fish
+> exec fish
+> ```
 
 ### PowerShell
 
@@ -359,6 +376,15 @@ function prompt {
 Invoke-GovmanAutoSwitch
 # END GOVMAN
 ```
+
+> **PowerShell caveats:** The generated profile is parse-verified on PowerShell 7.6.9 and syntax-checked for Windows PowerShell 5.1, but not runtime-tested on 5.1. If both `pwsh` and `powershell` are installed, govman currently targets the PowerShell 7 profile; a 5.1 user may need to copy the generated block into their own `$PROFILE`. See [Shell Compatibility](shell-compatibility.md).
+>
+> Releases before this fix generated `$projectFile:` in the warning line. PowerShell parsed that as a drive-qualified variable and refused to load the profile. Regenerate an existing integration after upgrading:
+>
+> ```powershell
+> govman init --force --shell powershell
+> . $PROFILE
+> ```
 
 ## Disabling Auto-Switch
 
@@ -433,6 +459,18 @@ If `govman use` doesn't update PATH in current session:
    govman init --force
    source ~/.bashrc
    ```
+
+   For Fish, regenerate the integration and start a new shell so the old
+   wrapper function is replaced:
+   ```fish
+   govman init --force --shell fish
+   exec fish
+   ```
+
+When the wrapper is working, `govman use` suppresses its `eval` hint because
+the PATH command is applied automatically. If the hint appears, the call
+bypassed the wrapper (for example, by using the absolute binary path) or the
+integration is not loaded.
 
 ### Command Prompt (cmd.exe) Limitations
 

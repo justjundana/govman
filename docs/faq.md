@@ -20,13 +20,19 @@ No. Network requests are limited to configured release metadata/download endpoin
 
 For installation, it means the newest stable release returned by the configured Go release API. Pre-releases require an exact version or an unstable wildcard operation.
 
+When resolving against installed versions (`govman use`, `govman uninstall`, project-local auto-switch), `latest` and `stable` also select only stable releases. If only prereleases are installed, these aliases do not resolve.
+
+### What happens when the release API returns an unsupported entry?
+
+Legacy or malformed entries such as `go1` are skipped. Lookups still succeed as long as at least one valid release remains; an entirely invalid response is reported as an error.
+
 ### What is the difference between partial and full versions?
 
 `1.25` is flexible and selects the highest matching patch. `1.25.4` and prereleases such as `1.26rc1` are exact pins and are never substituted with another patch.
 
 ### How do I protect a version from `prune`?
 
-Make it active, set it as default, or reference it from the current directory's `.govman-goversion`. `prune` keeps all three categories.
+Make it active, set it as default, or reference it from the current directory's `.govman-goversion`. `prune` keeps all three categories. Project values such as `latest`, `stable`, and partial `major.minor` are resolved against installed versions before pruning, so the concrete version that auto-switch would select is protected.
 
 ## Shell integration
 
@@ -38,6 +44,19 @@ A child process cannot mutate its parent environment. Run `govman init`, reload 
 eval "$(govman use 1.25.4)"
 ```
 
+With Fish, after upgrading govman, regenerate the integration and start a new shell so the old wrapper is replaced:
+
+```fish
+govman init --force --shell fish
+exec fish
+```
+
+When the generated wrapper is active, it captures the output and applies the PATH command itself, so govman suppresses the informational `eval` hint. The hint is still printed when the binary is invoked directly in a terminal without the wrapper.
+
+### Does `govman use` change `fish_user_paths`?
+
+No. Fish activation is session-scoped. govman emits `fish_add_path -g -P -p -m` for the selected toolchain, which changes the current `PATH`, keeps the entry out of the universal `fish_user_paths` variable, moves an existing directory to the front, and works on Fish 3.2.0 (`-P` alone only changed a function-local `PATH` there). The startup block uses the same flags for `~/.govman/bin`, so the managed default stays ahead of stale Go paths without permanently accumulating version directories.
+
 ### Where is `.govman-goversion` searched?
 
 The generated integration and `refresh` read the configured project filename in the current directory. They do not walk parent directories in v1.3.4.
@@ -45,6 +64,14 @@ The generated integration and `refresh` read the configured project filename in 
 ### Which shells auto-switch?
 
 Bash, Zsh, Fish, and PowerShell generate directory-change hooks. Command Prompt supports manual `use` through its wrapper but does not auto-switch on directory changes.
+
+### Does govman detect my shell version?
+
+No. `govman init` detects the shell type (Bash, Zsh, Fish, PowerShell, or cmd), not its version. It does not compare `BASH_VERSION`, `FISH_VERSION`, or `$PSVersionTable`. Compatibility is a documented matrix: Bash 3.2+, Zsh 5.x, Fish 3.2+, PowerShell 5.1+ with caveats, and Command Prompt on Windows 10 / Server 2016+. See [Shell Compatibility](shell-compatibility.md).
+
+### Which PowerShell profile does govman modify?
+
+govman writes `Microsoft.PowerShell_profile.ps1` under `Documents\PowerShell` when `pwsh` is found, or under `Documents\WindowsPowerShell` otherwise. `$PROFILE` is authoritative. If both PowerShell 7 and Windows PowerShell 5.1 are installed, govman currently prefers the PowerShell 7 profile; see the caveats in [Shell Compatibility](shell-compatibility.md).
 
 ### How do I leave a project version?
 
@@ -98,7 +125,7 @@ Do not bypass it. Run `govman clean`, retry, and inspect configured endpoints/pr
 
 ### Can I uninstall the active/default/local version?
 
-Not until the reference is changed. Activate another default, leave or update the project file, then uninstall.
+Not until the reference is changed. Activate another default, leave or update the project file, then uninstall. The configured default is protected even if its activation symlink is missing; `govman uninstall default` refuses that version rather than removing it.
 
 ### How do I reclaim space?
 

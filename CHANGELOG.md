@@ -5,6 +5,32 @@ All notable changes to GOVMAN (Go Version Manager) will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.6] - 2026-12-01
+
+### Fixed
+
+- The generated PowerShell profile now escapes `${projectFile}:`; the previous `$projectFile:` form was parsed as a drive-qualified variable and prevented the profile from loading. Existing PowerShell integrations must be regenerated with `govman init --force --shell powershell`.
+- `govman list --remote`, `install latest`, and other release lookups no longer fail when the upstream API includes the legacy `go1` entry; unsupported entries are skipped while an all-invalid response still reports an error.
+- Active-version detection no longer mistakes parent directory names such as `go1.2-cache` for the managed Go toolchain.
+- Prerelease pins such as `1.27rc1` are treated as exact versions instead of partial `major.minor` requests.
+- Fish session activation no longer writes `govman use` paths into universal `fish_user_paths`; only the current session PATH is changed.
+- Fish `govman use`, auto-switch, and the startup block now move an already-present directory to the front of `PATH` (`fish_add_path -g -P -p -m`), so stale Go version paths cannot shadow the selected toolchain. `-g -P` keeps the change session-scoped without writing version directories into universal `fish_user_paths`, and works on Fish 3.2.0, where `-P` alone only updated a function-local `PATH`. Existing integrations must be regenerated with `govman init --force --shell fish` and Fish restarted; Fish 3.2 or newer is required.
+- `govman use` and `govman refresh` no longer print the eval hint when output is captured by the generated shell wrapper; direct terminal invocation still shows the hint.
+- Generated Bash, Zsh, Fish, and PowerShell auto-switch functions now preserve and compare prerelease suffixes exactly. A matching `rc`, `beta`, or `alpha` pin no longer triggers a redundant switch, and a partial `major.minor` requirement no longer matches an active prerelease. Existing integrations must be regenerated with `govman init --force --shell <shell>`.
+- Generated Bash and Zsh auto-switch hooks now normalize Git Bash/MSYS paths before checking the active toolchain. On Windows, `command -v go` returns a POSIX path such as `/c/Users/...` while the install root may be stored as `C:\Users\...`; the mismatch discarded the active version and triggered an unnecessary switch. Existing integrations must be regenerated with `govman init --force --shell <shell>`.
+- Project-local `.govman-goversion` aliases (`latest`, `stable`) resolve consistently for auto-switch, `refresh`, `prune`, and uninstall protection.
+- `latest` and `stable` now resolve only to stable installed versions in every resolution path. When only prereleases are installed, CLI commands report an error and project-local resolution finds no match instead of selecting a prerelease.
+- `govman info default` and `govman uninstall default` now resolve the configured default version. Uninstall refuses the configured default even when its activation symlink is missing.
+- Bash, Zsh, and Fish PATH escaping no longer inserts a literal backslash before `!` or `'`, so generated commands preserve those characters in installation paths.
+- The installer now validates an existing binary with `--version`. A stale profile marker or an invalid binary is repaired by a normal install instead of cancelling, while a working installation remains a successful no-op.
+- Abandoned download cache locks are reclaimed after a heartbeat timeout rather than blocking every later download until the process timeout expires.
+- The PowerShell installer now creates the Command Prompt `govman.cmd` wrapper in addition to configuring the PowerShell profile.
+
+### Security
+
+- Release, container, and analysis builds now use Go 1.26.x (container base `golang:1.26.11-alpine3.24`) instead of the end-of-life Go 1.25 line. Go 1.26.11 includes the `net/http` fix for GO-2026-6859. The module still builds with Go 1.25 for compatibility, but shipped binaries no longer include reachable standard-library vulnerabilities reported by `govulncheck`.
+- Updated `golang.org/x/text` to v0.41.0 to address GO-2026-6629 in `x/text/secure/precis`.
+
 ## [1.3.5] - 2026-09-01
 
 ### Fixed

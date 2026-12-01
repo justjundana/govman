@@ -103,6 +103,42 @@ go version  # Still shows old version
    type govman  # Should show it's a function
    ```
 
+### Fish Still Uses an Old Go Version After `govman use`
+
+**Symptoms:**
+
+```fish
+govman use 1.20
+go version  # Still reports the previous version
+```
+
+**Cause:** Older Fish integration accepted only `fish_add_path -p "..."`, while current releases emit `fish_add_path -g -P -p -m "..."`. A running shell that still holds the old wrapper rejects the command. Additionally, old releases added every activated toolchain to universal `fish_user_paths`, and paths already present are not reordered without `-m`. Fish 3.2.0 also needs `-g`; with `-P` alone, `fish_add_path` only changed a function-local `PATH`.
+
+**Solution:**
+
+1. Regenerate the Fish integration and start a new shell:
+   ```fish
+   govman init --force --shell fish
+   exec fish
+   ```
+
+2. Inspect universal paths and remove Go toolchain entries left by old releases:
+   ```fish
+   echo $fish_user_paths
+
+   set -l stale_go_paths (string match -r '.*/\.govman/versions/go[^/]+/bin$' $fish_user_paths)
+   for p in $stale_go_paths
+       set -e fish_user_paths[(contains -i -- $p $fish_user_paths)]
+   end
+   ```
+
+3. Verify that the new wrapper is loaded and that activation moves the selected toolchain to the front:
+   ```fish
+   type govman                  # Should show a function definition, not the govman binary
+   govman use 1.20
+   echo $PATH[1]                # Should be the go1.20 bin directory
+   ```
+
 ### Auto-Switching Not Working
 
 **Symptoms:**
@@ -331,6 +367,13 @@ export PATH="$HOME/.govman/bin:$PATH"
 # export PATH="$PATH:$HOME/.govman/bin"  # Wrong! Goes at end
 ```
 
+For Fish, use the same flags as the generated integration so an existing entry is moved rather than duplicated:
+
+```fish
+fish_add_path -g -P -p -m "$HOME/.govman/bin"
+echo $PATH[1]
+```
+
 ### GOPATH/GOROOT Conflicts
 
 **Symptoms:**
@@ -375,7 +418,42 @@ which go
 export PATH="$HOME/.govman/bin:$PATH"
 ```
 
+### Shell Version Is Not Detected Automatically
+
+**Symptoms:**
+
+The shell starts with errors such as `fish_add_path: command not found`, or the generated integration has no effect on an older shell.
+
+**Cause:** govman detects the shell **type**, not the shell **version**. It does not compare `BASH_VERSION`, `FISH_VERSION`, or `$PSVersionTable`, so it cannot warn before an unsupported shell sources the generated configuration.
+
+**Solution:** Check the tested minimums in [Shell Compatibility](shell-compatibility.md). Current floors are Bash 3.2+, Zsh 5.x, Fish 3.2+, PowerShell 5.1+ on Windows, and Command Prompt on Windows 10 / Server 2016+. Upgrade the shell or use a supported shell.
+
 ## Windows-Specific Issues
+
+### PowerShell Profile Does Not Load After `govman init`
+
+**Symptoms:**
+
+```text
+Variable reference is not valid. ':' was not followed by a valid variable name character.
+Consider using ${} to delimit the name.
+```
+
+The profile fails to load, so the govman PATH entry and wrapper are missing.
+
+**Cause:** Older releases generated `$projectFile:` in the warning line. PowerShell parses that as a drive-qualified variable and rejects the entire profile.
+
+**Solution:**
+
+1. Upgrade govman to a release containing the `${projectFile}:` fix.
+2. Regenerate the profile:
+   ```powershell
+   govman init --force --shell powershell
+   . $PROFILE
+   ```
+3. If both `pwsh` and `powershell` are installed, check which profile was written. govman currently prefers the PowerShell 7 profile; a Windows PowerShell 5.1 user may need to copy the generated block into their own `$PROFILE`.
+
+See [Shell Compatibility](shell-compatibility.md) for the PowerShell 5.1 caveats.
 
 ### "Set-ExecutionPolicy" Error (PowerShell)
 
@@ -421,6 +499,21 @@ Use PowerShell instead, or manually run:
 ```cmd
 govman use <version>
 ```
+
+### Auto-Switch Repeats in Git Bash (Windows)
+
+**Symptoms:** Entering a project whose `.govman-goversion` matches the active Go version still prints `Auto-switching to Go ...` or runs `govman use`.
+
+**Cause:** Older releases compared the Windows install root (`C:\Users\...`) with the MSYS path reported by `command -v go` (`/c/Users/...`). The active version was treated as unknown, so the hook switched unnecessarily.
+
+**Solution:**
+
+1. Upgrade to a release with Git Bash path normalization.
+2. Regenerate the Bash integration:
+   ```bash
+   govman init --force --shell bash
+   source ~/.bashrc
+   ```
 
 ## macOS-Specific Issues
 
@@ -629,6 +722,8 @@ curl -fsSL https://raw.githubusercontent.com/justjundana/govman/main/scripts/ins
 govman init
 source ~/.bashrc
 ```
+
+If an interrupted removal left only profile markers or an invalid `~/.govman/bin/govman`, rerunning the installer repairs those traces automatically; a manual uninstall is not required first.
 
 ### Reset to Defaults
 
